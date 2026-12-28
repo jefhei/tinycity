@@ -14,10 +14,12 @@
         {
           "id": "M0-T1",
           "desc": "Scaffold repo + build gate: `package.json`, `index.html` template (inline importmap for `three` / `three/addons/`), `src/main.js` placeholder, `scripts/build.mjs` (esbuild bundle with three URL imports external -> inline JS/CSS into single `dist/tinycity.html`), `npm run build/test/check:html`, `scripts/check-artifact.mjs` (§7.6 scan), and `scripts/check-headless.mjs` that loads the built page in `google-chrome --headless=new --enable-unsafe-swiftshader --enable-logging=stderr`, walks `--seeds/--times/--weather/--views` flags through the page, and exits 1 on any console error, uncaught exception, or `THREE.WebGLProgram: Shader Error`",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [],
-          "commit": null,
+          "commit": "f0a81a4",
+          "tests": "7 node:test artifact-scan tests green (npm test)",
+          "verification": "Gate green: npm test && npm run build && npm run check:html; deliberate console.error exited 1, clean placeholder passed with 0 console errors / 0 uncaught exceptions / 0 shader errors and a clean §7.6 artifact scan",
           "est": "0.75d"
         },
         {
