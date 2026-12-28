@@ -1,0 +1,270 @@
+{
+  "version": 1,
+  "project": "TINYCITY — A Living Low-Poly Miniature City",
+  "prd": "PRD.md",
+  "build_plan": "BUILD_PLAN.md",
+  "created": "2026-12-28",
+  "complete": false,
+  "current_task": null,
+  "blocked_on": null,
+  "milestones": [
+    {
+      "milestone": "M0 — Spike & Foundation",
+      "tasks": [
+        {
+          "id": "M0-T1",
+          "desc": "Scaffold repo + build gate: `package.json`, `index.html` template (inline importmap for `three` / `three/addons/`), `src/main.js` placeholder, `scripts/build.mjs` (esbuild bundle with three URL imports external -> inline JS/CSS into single `dist/tinycity.html`), `npm run build/test/check:html`, `scripts/check-artifact.mjs` (§7.6 scan), and `scripts/check-headless.mjs` that loads the built page in `google-chrome --headless=new --enable-unsafe-swiftshader --enable-logging=stderr`, walks `--seeds/--times/--weather/--views` flags through the page, and exits 1 on any console error, uncaught exception, or `THREE.WebGLProgram: Shader Error`",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [],
+          "commit": null,
+          "est": "0.75d"
+        },
+        {
+          "id": "M0-T2",
+          "desc": "Spike (PRD §11): generator + builder spine on one city — seeded PRNG, 48x48 grid tile, one water feature + bridge, ~40 merged gabled low-poly houses from the locked palette (vertex colours, flat shading), sun + tile-fitted shadow map, sky dome + a few clouds, tilt-shift blur band; capture a beauty shot of seed 42 and record draw calls, triangles, build time and clean-shader verdict in `docs/spikes.md`",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M0-T1"
+          ],
+          "commit": null,
+          "est": "0.5d"
+        },
+        {
+          "id": "M0-T3",
+          "desc": "Canonical fixtures: `src/core/rng.js`, `src/data/palette.js` (the PRD §4 palette), `src/generate/index.js` emitting a minimal CitySpec (§7.1: `seed`, `tile`, `water`, `roads`, `districts`), `CANONICAL_SEEDS = [42, 1337, 2026, 9001]` / `SWEEP = 1..100`; validator test scaffold (determinism, water on an edge, tile bounds)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M0-T1"
+          ],
+          "commit": null,
+          "est": "0.25d"
+        }
+      ]
+    },
+    {
+      "milestone": "M1 — Generator & Terrain",
+      "tasks": [
+        {
+          "id": "M1-T1",
+          "desc": "CitySpec generation core: `src/generate/{tile,water,roads}.js` — 24x24 plan grid on the 48-unit tile; water feature kinds `canal`/`river`/`bay` (>= 8 cells, touching one tile edge, sorted cells); road graph (plaza ring, main street, lanes) on axis-aligned polylines; the single `bridge` road crossing the water at its narrowest point; single connected network; determinism + grid tests (PRD F2, F4, F5, §7.1)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M0-T3"
+          ],
+          "commit": null,
+          "est": "0.75d"
+        },
+        {
+          "id": "M1-T2",
+          "desc": "Districts, lots, buildings, landmarks, props, traffic in the spec: `src/generate/{districts,buildings,landmarks,props,traffic}.js` — old-town/modern/park/harbour zoning; lot subdivision with frontage rule (<= 3 units to a road); >= 25 houses; 2..5 modern blocks (floors 4..10, top >= 2x tallest old-town roofline); 1 clocktower; >= 1 markethall; 1 fountain in the park; >= 3 boats; lighthouse iff `water.kind === 'bay'`; >= 30 trees (>= 6 in the park); >= 20 lamps; >= 4 stalls; roads' traffic loops (>= 3 routes, each >= 6 waypoints); all ids stable and sorted (PRD F6-F9, F13, §7.1)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M1-T1"
+          ],
+          "commit": null,
+          "est": "0.75d"
+        },
+        {
+          "id": "M1-T3",
+          "desc": "Generation invariants + fixtures: validator implementing every §7.1 rule, swept over seeds 1..100 and canonical seeds; connectivity (plaza, bridge, modern, harbour, park all reached), no overlapping AABBs, everything inside the tile with margin, nothing on water but bridge/boats/quay; pin CitySpec SHA-256 for canonical seeds in `tests/fixtures/cityspec-hashes.json`; canonical cities pairwise different (PRD §8)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M1-T2"
+          ],
+          "commit": null,
+          "est": "0.5d"
+        },
+        {
+          "id": "M1-T4",
+          "desc": "Terrain, water & backdrop builders: tile slab with faceted rock-strata sides / grass top / underside, low-poly surface, sky gradient dome, ~40 instanced low-poly cloud blobs below and around, water plane (stylised low-poly ripple shader, sky tint, foam edge), quay/embankment geometry where water meets land (PRD F3, F4)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M1-T2"
+          ],
+          "commit": null,
+          "est": "0.5d"
+        }
+      ]
+    },
+    {
+      "milestone": "M2 — Builders & Stylised Look",
+      "tasks": [
+        {
+          "id": "M2-T1",
+          "desc": "Road & bridge builder (`src/build/roads.js`): road ribbons with kerbs along the spec polylines, plaza paving, bridge deck + piers + railings with the road continuing across it (PRD F5)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M1-T4"
+          ],
+          "commit": null,
+          "est": "0.5d"
+        },
+        {
+          "id": "M2-T2",
+          "desc": "Old-town house kit (`src/build/housing.js`): gabled/hip low-poly houses with dormers, chimneys, doors, shuttered windows and some awnings, 1-3 storeys from spec, saturated plaster/roof palette from `palette.js`, merged to <= 3 geometries; all window quads merged into one mesh with a per-window `lit` attribute (§7.2) (PRD F6, F10)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M2-T1"
+          ],
+          "commit": null,
+          "est": "1.0d"
+        },
+        {
+          "id": "M2-T3",
+          "desc": "Modern district kit (`src/build/modern.js`): 2-5 mid-rise blocks with setbacks, glass window bands, rooftop units/antennae; visibly taller than the old town; merged per kit (PRD F7)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M2-T1"
+          ],
+          "commit": null,
+          "est": "0.5d"
+        },
+        {
+          "id": "M2-T4",
+          "desc": "Landmark kit (`src/build/landmarks.js`): clock tower / campanile with a clock face on the plaza; market hall with awning stalls; park fountain + benches; quay furniture (bollards, crates); lighthouse on bay seeds; boats (hull, mast, optional sail) (PRD F8)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M2-T2",
+            "M2-T3"
+          ],
+          "commit": null,
+          "est": "0.75d"
+        },
+        {
+          "id": "M2-T5",
+          "desc": "Props & vegetation (`src/build/props.js`): instanced round and conifer trees, streetlamps (instanced bulbs), hedges, crates/barrels, parked cars; counts and placement from spec (PRD F9)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M2-T2"
+          ],
+          "commit": null,
+          "est": "0.5d"
+        },
+        {
+          "id": "M2-T6",
+          "desc": "Stylised look pass + post (`src/env/post.js`, `src/build/sky.js`, materials): flat-shaded palette-only materials (no hex outside `palette.js`), single sun with tile-fitted soft shadow map, sky-dome gradient, tilt-shift blur band + calibrated bloom + light vignette, quality hooks for the §10 ladder (PRD F10)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M2-T5",
+            "M1-T4"
+          ],
+          "commit": null,
+          "est": "0.75d"
+        }
+      ]
+    },
+    {
+      "milestone": "M3 — Living City",
+      "tasks": [
+        {
+          "id": "M3-T1",
+          "desc": "Day/night (`src/env/dayNight.js`): `timeOfDay` 0-24 with auto cycle (8 city-hours per real minute), sun/moon arc, sky/ambient/fog tint by hour, one dusk uniform driving the per-window lit mask and the streetlamp instance emissive, moon + stars at night; thresholds per §8 (day: lamps <= 0.05 and >= 90% windows unlit; 22:00: lamps >= 1.0 and >= 80% windows lit) (PRD F11)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M2-T6"
+          ],
+          "commit": null,
+          "est": "0.75d"
+        },
+        {
+          "id": "M3-T2",
+          "desc": "Weather (`src/env/weather.js` + shaders): pooled rain streaks + wet-road darkening; pooled snow flakes + snow caps on roofs and ground; grey sky; eased transitions; particle counts scale with quality (high >= 1500 rain / >= 1200 snow; low <= 40%); snow caps only in snow (PRD F12, §8)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M3-T1"
+          ],
+          "commit": null,
+          "est": "0.75d"
+        },
+        {
+          "id": "M3-T3",
+          "desc": "Traffic (`src/env/traffic.js`): instanced cars following the spec traffic loops with lane offset, eased turns and loop-seam blending, per-instance colour from the palette; boats bobbing and drifting on the water feature; deterministic, no per-frame allocation (PRD F13)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M2-T5"
+          ],
+          "commit": null,
+          "est": "0.5d"
+        },
+        {
+          "id": "M3-T4",
+          "desc": "Build-up + rebuild (`src/env/buildUp.js`): New city -> dispose old city, tile settles, roads draw, buildings rise staggered, props pop in, traffic starts; ~3 s, skippable; instant under reduced motion; 5-rebuild soak (memory geometries/textures within +/-10%, no orphaned meshes, traffic running) (PRD F14, §8)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M3-T3"
+          ],
+          "commit": null,
+          "est": "0.5d"
+        }
+      ]
+    },
+    {
+      "milestone": "M4 — HUD, Tour, Performance & Release",
+      "tasks": [
+        {
+          "id": "M4-T1",
+          "desc": "Glassmorphic HUD + loading screen (`src/ui/hud.js`): top-left title \"TINYCITY — seed <n>\" + live FPS; seed field + New city button; time-of-day slider + Auto day/night toggle; weather chips (Clear/Rain/Snow); quality selector; Hide UI; Copy share link; loading screen over the first generation (PRD F16)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M3-T4"
+          ],
+          "commit": null,
+          "est": "0.75d"
+        },
+        {
+          "id": "M4-T2",
+          "desc": "Camera views, tour & seed URL (`src/core/camera.js`, `src/core/tour.js`): damped OrbitControls that cannot go under the tile; five eased presets per §7.5 (Diorama/Street/Aerial/Harbour/Modern); Auto tour sequence; read `#seed=` at boot with invalid-seed fallback; Copy share link writes `#seed=` (PRD F15, F19)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M4-T1"
+          ],
+          "commit": null,
+          "est": "0.75d"
+        },
+        {
+          "id": "M4-T3",
+          "desc": "Performance pass: merge/instancing audit; draw-call and triangle ceilings re-run on all canonical seeds at med and low; degradation-ladder wiring per §10 (tilt-shift -> bloom -> shadows -> particles -> props -> traffic -> clouds); re-run the 5-rebuild soak (PRD §10)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M4-T2"
+          ],
+          "commit": null,
+          "est": "0.5d"
+        },
+        {
+          "id": "M4-T4",
+          "desc": "Review Loop pass with defect log (`QA.md`), fix sev-1; README with screenshots; final `dist/tinycity.html` verified against the artifact contract §7.6 (PRD F17, F18)",
+          "status": "pending",
+          "human_gated": false,
+          "depends_on": [
+            "M4-T2",
+            "M4-T3"
+          ],
+          "commit": null,
+          "est": "0.5d"
+        }
+      ]
+    }
+  ],
+  "review_log": []
+}
