@@ -1,0 +1,30 @@
+:root {
+  color-scheme: dark;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 40%, #263754 0%, #111827 58%, #080c14 100%);
+  color: #f4ecdd;
+}
+
+#app {
+  padding: 1.5rem 2rem;
+  text-align: center;
+}
+
+#app p {
+  margin: 0;
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  opacity: 0.8;
+  text-transform: uppercase;
+}

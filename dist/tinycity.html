@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>TINYCITY — A Living Low-Poly Miniature City</title>
+  <style>
+:root {
+  color-scheme: dark;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 40%, #263754 0%, #111827 58%, #080c14 100%);
+  color: #f4ecdd;
+}
+
+#app {
+  padding: 1.5rem 2rem;
+  text-align: center;
+}
+
+#app p {
+  margin: 0;
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  opacity: 0.8;
+  text-transform: uppercase;
+}
+
+</style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <main id="app" aria-label="TINYCITY viewport"></main>
+  <script type="module">
+// src/main.js
+import * as THREE from "three";
+var app = document.getElementById("app");
+if (app) {
+  const status = document.createElement("p");
+  status.textContent = `TINYCITY \u2014 scaffold ready (three r${THREE.REVISION})`;
+  app.append(status);
+}
+var scenario = {
+  seed: 42,
+  timeOfDay: 17,
+  weather: "clear",
+  view: "diorama"
+};
+var WEATHERS = /* @__PURE__ */ new Set(["clear", "rain", "snow"]);
+var VIEWS = /* @__PURE__ */ new Set(["diorama", "street", "aerial", "harbour", "modern"]);
+function applyScenario(patch = {}) {
+  if ("seed" in patch) {
+    const seed = Number(patch.seed);
+    if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) {
+      throw new RangeError(`invalid seed: ${patch.seed}`);
+    }
+    scenario.seed = seed;
+  }
+  if ("timeOfDay" in patch) {
+    const timeOfDay = Number(patch.timeOfDay);
+    if (!Number.isFinite(timeOfDay) || timeOfDay < 0 || timeOfDay > 24) {
+      throw new RangeError(`invalid timeOfDay: ${patch.timeOfDay}`);
+    }
+    scenario.timeOfDay = timeOfDay;
+  }
+  if ("weather" in patch) {
+    if (!WEATHERS.has(patch.weather)) {
+      throw new RangeError(`invalid weather: ${patch.weather}`);
+    }
+    scenario.weather = patch.weather;
+  }
+  if ("view" in patch) {
+    if (!VIEWS.has(patch.view)) {
+      throw new RangeError(`invalid view: ${patch.view}`);
+    }
+    scenario.view = patch.view;
+  }
+  return { ...scenario };
+}
+window.__TINYCITY_TEST__ = {
+  applyScenario,
+  getState: () => ({ ...scenario })
+};
+window.__TINYCITY_READY__ = true;
+
+</script>
+</body>
+</html>

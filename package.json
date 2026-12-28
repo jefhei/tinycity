@@ -1,0 +1,19 @@
+{
+  "name": "tinycity",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TINYCITY — A Living Low-Poly Miniature City. A seeded procedural Three.js diorama in one self-contained HTML file.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "check:artifact": "node scripts/check-artifact.mjs",
+    "check:html": "node scripts/check-headless.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
