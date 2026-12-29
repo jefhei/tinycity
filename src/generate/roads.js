@@ -1,6 +1,8 @@
 /** Plaza ring, main street, lanes and the single bridge road (PRD F5). */
 import {
+  CELL,
   GRID,
+  HALF,
   cellCenter,
   inGrid,
 } from './tile.js';
@@ -106,6 +108,38 @@ function makePlazaRing(plaza) {
   };
 }
 
+function markSegmentCells(state, x1, z1, x2, z2) {
+  if (z1 === z2) {
+    const cz = Math.round((z1 + HALF) / CELL - 0.5);
+    if (!inGrid(0, cz)) return;
+    const low = Math.min(x1, x2);
+    const high = Math.max(x1, x2);
+    for (let cx = 0; cx < GRID; cx += 1) {
+      const x = cellCenter(cx);
+      if (x >= low - 1e-9 && x <= high + 1e-9) state.cells[cz][cx].road = true;
+    }
+    return;
+  }
+  const cx = Math.round((x1 + HALF) / CELL - 0.5);
+  if (!inGrid(cx, 0)) return;
+  const low = Math.min(z1, z2);
+  const high = Math.max(z1, z2);
+  for (let cz = 0; cz < GRID; cz += 1) {
+    const z = cellCenter(cz);
+    if (z >= low - 1e-9 && z <= high + 1e-9) state.cells[cz][cx].road = true;
+  }
+}
+
+function markRoadCells(state, roads) {
+  for (const road of roads) {
+    for (let i = 0; i < road.points.length - 1; i += 1) {
+      const [x1, z1] = road.points[i];
+      const [x2, z2] = road.points[i + 1];
+      markSegmentCells(state, x1, z1, x2, z2);
+    }
+  }
+}
+
 export function generateRoads(state, water) {
   const waterSet = new Set(water.cells.map(([cx, cz]) => cz * GRID + cx));
   const plaza = findPlazaCenter(waterSet, water.bridge);
@@ -172,5 +206,6 @@ export function generateRoads(state, water) {
 
   state.roads = roads;
   state.plaza = { cx: plaza.cx, cz: plaza.cz, radiusCells: PLAZA_RADIUS };
+  markRoadCells(state, roads);
   return roads;
 }

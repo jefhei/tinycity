@@ -40,7 +40,9 @@ export function createGridState(seed) {
   const cells = [];
   for (let cz = 0; cz < GRID; cz += 1) {
     const row = [];
-    for (let cx = 0; cx < GRID; cx += 1) row.push({ cx, cz, water: false });
+    for (let cx = 0; cx < GRID; cx += 1) {
+      row.push({ cx, cz, water: false, road: false, district: null });
+    }
     cells.push(row);
   }
   return {
@@ -51,6 +53,10 @@ export function createGridState(seed) {
     roads: [],
     bridge: null,
     plaza: null,
+    buildings: [],
+    props: [],
+    reservedZones: [],
+    traffic: null,
   };
 }
 
