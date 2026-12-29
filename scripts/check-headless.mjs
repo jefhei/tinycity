@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { scanArtifact } from './check-artifact.mjs';
+import { CANONICAL_SEEDS } from '../src/core/seeds.js';
 import {
   connectToPage,
   findChrome,
@@ -21,7 +22,6 @@ import {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const artifactPath = path.join(root, 'dist/tinycity.html');
 
-const CANONICAL_SEEDS = [42, 1337, 2026, 9001];
 const DEFAULT_STATE = { seed: 42, timeOfDay: 17, weather: 'clear', view: 'diorama' };
 const WEATHERS = ['clear', 'rain', 'snow'];
 const VIEWS = ['diorama', 'street', 'aerial', 'harbour', 'modern'];
