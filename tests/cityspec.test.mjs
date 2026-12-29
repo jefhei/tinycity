@@ -96,7 +96,9 @@ function assertTileBounds(spec, seed) {
   assert.ok(spec.roads.length >= 1, `seed ${seed} has no roads`);
   for (const road of spec.roads) {
     assert.equal(typeof road.id, 'string');
-    assert.ok(road.kind === 'street' || road.kind === 'lane');
+    assert.ok(
+      road.kind === 'street' || road.kind === 'lane' || road.kind === 'bridge',
+    );
     assert.ok(road.width > 0);
     assert.ok(Array.isArray(road.points) && road.points.length >= 2);
     for (const [x, z] of road.points) {
