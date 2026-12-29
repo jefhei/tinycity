@@ -69,12 +69,14 @@
         {
           "id": "M1-T2",
           "desc": "Districts, lots, buildings, landmarks, props, traffic in the spec: `src/generate/{districts,buildings,landmarks,props,traffic}.js` — old-town/modern/park/harbour zoning; lot subdivision with frontage rule (<= 3 units to a road); >= 25 houses; 2..5 modern blocks (floors 4..10, top >= 2x tallest old-town roofline); 1 clocktower; >= 1 markethall; 1 fountain in the park; >= 3 boats; lighthouse iff `water.kind === 'bay'`; >= 30 trees (>= 6 in the park); >= 20 lamps; >= 4 stalls; roads' traffic loops (>= 3 routes, each >= 6 waypoints); all ids stable and sorted (PRD F6-F9, F13, §7.1)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M1-T1"
           ],
-          "commit": null,
+          "commit": "df904d5",
+          "tests": "31 node:test tests green (adds full CitySpec content, zoning, counts, heights, frontage/placement, props and traffic loop tests)",
+          "verification": "Gate green: npm test && npm run build && npm run check:html; districts, 25+ houses, 2-4 modern blocks, clocktower/markethall/fountain, bay-only lighthouse, 4 boats, 40 trees/12 park trees, 26 lamps, 5 stalls, parked cars and 3 car + 1 boat loop routes validated over canonical seeds and SWEEP 1..100",
           "est": "0.75d"
         },
         {
