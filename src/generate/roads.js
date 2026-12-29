@@ -19,14 +19,18 @@ function hasWaterCell(waterSet, cx, cz) {
 
 function columnHasWater(waterSet, cx) {
   for (let cz = 0; cz < GRID; cz += 1) {
-    if (hasWaterCell(waterSet, cx, cz)) return true;
+    for (let dx = -1; dx <= 1; dx += 1) {
+      if (hasWaterCell(waterSet, cx + dx, cz)) return true;
+    }
   }
   return false;
 }
 
 function rowHasWater(waterSet, cz) {
   for (let cx = 0; cx < GRID; cx += 1) {
-    if (hasWaterCell(waterSet, cx, cz)) return true;
+    for (let dz = -1; dz <= 1; dz += 1) {
+      if (hasWaterCell(waterSet, cx, cz + dz)) return true;
+    }
   }
   return false;
 }
