@@ -56,12 +56,14 @@
         {
           "id": "M1-T1",
           "desc": "CitySpec generation core: `src/generate/{tile,water,roads}.js` — 24x24 plan grid on the 48-unit tile; water feature kinds `canal`/`river`/`bay` (>= 8 cells, touching one tile edge, sorted cells); road graph (plaza ring, main street, lanes) on axis-aligned polylines; the single `bridge` road crossing the water at its narrowest point; single connected network; determinism + grid tests (PRD F2, F4, F5, §7.1)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M0-T3"
           ],
-          "commit": null,
+          "commit": "e343684",
+          "tests": "26 node:test tests green (adds M1-T1 grid, water kind/sorted/edge, narrowest-bridge, road connectivity and off-water tests)",
+          "verification": "Gate green: npm test && npm run build && npm run check:html; water kinds canal/river/bay, sorted edge-touching cells, one narrowest-point bridge, plaza ring/main street/lanes and one connected off-water road network validated over canonical seeds and SWEEP 1..100",
           "est": "0.75d"
         },
         {
