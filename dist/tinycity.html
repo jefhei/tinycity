@@ -39,7 +39,7 @@ canvas {
   <main id="app" aria-label="TINYCITY viewport"></main>
   <script type="module">
 // src/main.js
-import * as THREE9 from "three";
+import * as THREE8 from "three";
 
 // src/data/palette.js
 var palette = {
@@ -105,306 +105,1332 @@ function createRng(seed) {
   };
 }
 
-// src/generate/spike.js
-var TILE_SIZE = 48;
-var TILE_DEPTH = 5;
-var GRID = 24;
-var CELL = TILE_SIZE / GRID;
-var HALF = TILE_SIZE / 2;
-var WATER_DEPTH = 0.8;
-var HOUSE_COUNT = 40;
-var MAIN_STREET_HALF = 1.2;
-var LANE_HALF = 1;
-var LANE_X = [-12, 12];
-var HOUSE_MARGIN = 1;
-var clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-function makeWaterCells(rng) {
-  const phase = rng.range(0, Math.PI * 2);
-  const amplitude = rng.range(1.4, 2.4);
+// src/generate/tile.js
+var TILE = Object.freeze({
+  size: 48,
+  depth: 5,
+  grid: 24,
+  cell: 2
+});
+var GRID = TILE.grid;
+var CELL = TILE.cell;
+var HALF = TILE.size / 2;
+function inGrid(cx, cz) {
+  return Number.isInteger(cx) && Number.isInteger(cz) && cx >= 0 && cx < GRID && cz >= 0 && cz < GRID;
+}
+function cellCenter(cell) {
+  return -HALF + (cell + 0.5) * CELL;
+}
+function cellEdge(cell) {
+  return -HALF + cell * CELL;
+}
+function createGridState(seed) {
   const cells = [];
   for (let cz = 0; cz < GRID; cz += 1) {
-    const wave = Math.sin(cz * 0.44 + phase) * amplitude;
-    const jitter = rng.range(-0.35, 0.35);
-    const centerCx = clamp(Math.round(11 + wave + jitter), 8, 13);
-    for (let offset = 0; offset < 2; offset += 1) {
-      cells.push([centerCx + offset, cz]);
+    const row = [];
+    for (let cx = 0; cx < GRID; cx += 1) {
+      row.push({ cx, cz, water: false, road: false, district: null });
     }
+    cells.push(row);
   }
+  return {
+    seed: seed >>> 0,
+    tile: { ...TILE },
+    cells,
+    waterCells: [],
+    roads: [],
+    bridge: null,
+    plaza: null,
+    buildings: [],
+    props: [],
+    reservedZones: [],
+    traffic: null
+  };
+}
+function setWater(state, cells) {
+  state.waterCells = cells;
+  for (const [cx, cz] of cells) {
+    state.cells[cz][cx].water = true;
+  }
+}
+
+// src/generate/water.js
+var WATER_KINDS = ["canal", "river", "bay"];
+function sortCells(cells) {
   cells.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
   return cells;
 }
-function makeBridge(waterCells) {
-  const rows = /* @__PURE__ */ new Set([11, 12]);
-  let minX = Infinity;
-  let maxX = -Infinity;
-  for (const [cx2, cz2] of waterCells) {
-    if (!rows.has(cz2)) continue;
-    const x0 = -HALF + cx2 * CELL;
-    minX = Math.min(minX, x0);
-    maxX = Math.max(maxX, x0 + CELL);
+function makeWaterShape(rng) {
+  const kind = rng.pick(WATER_KINDS);
+  const vertical = rng.chance(0.5);
+  let width;
+  let depth;
+  if (kind === "river") {
+    width = 3;
+    depth = GRID;
+  } else if (kind === "bay") {
+    width = rng.int(4, 5);
+    depth = rng.int(6, 8);
+  } else {
+    width = 2;
+    depth = rng.int(10, 14);
   }
-  const width = 3;
-  const xMin = minX - 0.5;
-  const xMax = maxX + 0.5;
-  const cz = 11;
-  const cx = clamp(Math.floor(((minX + maxX) / 2 + HALF) / CELL), 0, GRID - 1);
+  const start = rng.int(2, GRID - width - 2);
+  const cells = [];
+  if (vertical) {
+    const fromNorth = rng.chance(0.5);
+    for (let d = 0; d < depth; d += 1) {
+      const cz = fromNorth ? d : GRID - 1 - d;
+      for (let w = 0; w < width; w += 1) cells.push([start + w, cz]);
+    }
+  } else {
+    const fromWest = rng.chance(0.5);
+    for (let d = 0; d < depth; d += 1) {
+      const cx = fromWest ? d : GRID - 1 - d;
+      for (let w = 0; w < width; w += 1) cells.push([cx, start + w]);
+    }
+  }
+  return { kind, cells: sortCells(cells) };
+}
+function findNarrowestBridge(cells) {
+  const water = new Set(cells.map(([cx, cz]) => cz * GRID + cx));
+  const hasWater = (cx, cz) => inGrid(cx, cz) && water.has(cz * GRID + cx);
+  const candidates = [];
+  for (let cz = 0; cz < GRID; cz += 1) {
+    let cx = 0;
+    while (cx < GRID) {
+      if (!hasWater(cx, cz)) {
+        cx += 1;
+        continue;
+      }
+      const start = cx;
+      while (cx < GRID && hasWater(cx, cz)) cx += 1;
+      const lengthCells = cx - start;
+      if (start > 0 && cx < GRID && !hasWater(start - 1, cz) && !hasWater(cx, cz)) {
+        candidates.push({ axis: "x", cx: start, cz, lengthCells });
+      }
+    }
+  }
+  for (let cx = 0; cx < GRID; cx += 1) {
+    let cz = 0;
+    while (cz < GRID) {
+      if (!hasWater(cx, cz)) {
+        cz += 1;
+        continue;
+      }
+      const start = cz;
+      while (cz < GRID && hasWater(cx, cz)) cz += 1;
+      const lengthCells = cz - start;
+      if (start > 0 && cz < GRID && !hasWater(cx, start - 1) && !hasWater(cx, cz)) {
+        candidates.push({ axis: "z", cx, cz: start, lengthCells });
+      }
+    }
+  }
+  if (!candidates.length) return null;
+  const minLength = Math.min(...candidates.map((candidate) => candidate.lengthCells));
+  const shortest = candidates.filter((candidate) => candidate.lengthCells === minLength);
+  const fixed = shortest.map((candidate) => candidate.axis === "x" ? candidate.cz : candidate.cx).sort((a, b) => a - b);
+  const target = fixed.length % 2 === 1 ? fixed[Math.floor(fixed.length / 2)] : (fixed[fixed.length / 2 - 1] + fixed[fixed.length / 2]) / 2;
+  shortest.sort((a, b) => {
+    const fa = a.axis === "x" ? a.cz : a.cx;
+    const fb = b.axis === "x" ? b.cz : b.cx;
+    return Math.abs(fa - target) - Math.abs(fb - target) || fa - fb;
+  });
+  return shortest[0];
+}
+function generateWater(state, rng) {
+  const shape = makeWaterShape(rng);
+  const bridge = findNarrowestBridge(shape.cells);
+  if (!bridge) throw new Error("water feature has no crossable bridge point");
+  setWater(state, shape.cells);
+  state.bridge = bridge;
   return {
-    cx,
-    cz,
-    axis: "x",
-    lengthCells: Math.max(1, Math.round((maxX - minX) / CELL)),
-    xMin,
-    xMax,
-    z: 0,
-    width
+    kind: shape.kind,
+    cells: shape.cells,
+    bridge
   };
 }
-function makeRoads(bridge) {
+function bridgeRoadPoints(bridge) {
+  if (bridge.axis === "x") {
+    const z = cellCenter(bridge.cz);
+    return [
+      [cellEdge(bridge.cx), z],
+      [cellEdge(bridge.cx + bridge.lengthCells), z]
+    ];
+  }
+  const x = cellCenter(bridge.cx);
   return [
-    {
-      id: "r0",
-      kind: "street",
-      width: MAIN_STREET_HALF * 2,
-      points: [[-22, 0], [bridge.xMin, 0]]
-    },
-    {
-      id: "r1",
-      kind: "street",
-      width: MAIN_STREET_HALF * 2,
-      points: [[bridge.xMax, 0], [22, 0]]
-    },
-    {
-      id: "r2",
-      kind: "lane",
-      width: LANE_HALF * 2,
-      points: [[-12, -20], [-12, -MAIN_STREET_HALF]]
-    },
-    {
-      id: "r3",
-      kind: "lane",
-      width: LANE_HALF * 2,
-      points: [[-12, MAIN_STREET_HALF], [-12, 20]]
-    },
-    {
-      id: "r4",
-      kind: "lane",
-      width: LANE_HALF * 2,
-      points: [[12, -20], [12, -MAIN_STREET_HALF]]
-    },
-    {
-      id: "r5",
-      kind: "lane",
-      width: LANE_HALF * 2,
-      points: [[12, MAIN_STREET_HALF], [12, 20]]
-    }
+    [x, cellEdge(bridge.cz)],
+    [x, cellEdge(bridge.cz + bridge.lengthCells)]
   ];
 }
-function segmentRect(road) {
-  const [a, b] = road.points;
-  if (a[1] === b[1]) {
-    return {
-      x0: Math.min(a[0], b[0]),
-      x1: Math.max(a[0], b[0]),
-      z0: a[1] - road.width / 2,
-      z1: a[1] + road.width / 2
-    };
+
+// src/generate/roads.js
+var PLAZA_RADIUS = 2;
+var MAIN_WIDTH = 2.4;
+var LANE_WIDTH = 2;
+var RING_WIDTH = 2;
+function hasWaterCell(waterSet, cx, cz) {
+  return inGrid(cx, cz) && waterSet.has(cz * GRID + cx);
+}
+function columnHasWater(waterSet, cx) {
+  for (let cz = 0; cz < GRID; cz += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      if (hasWaterCell(waterSet, cx + dx, cz)) return true;
+    }
   }
+  return false;
+}
+function rowHasWater(waterSet, cz) {
+  for (let cx = 0; cx < GRID; cx += 1) {
+    for (let dz = -1; dz <= 1; dz += 1) {
+      if (hasWaterCell(waterSet, cx, cz + dz)) return true;
+    }
+  }
+  return false;
+}
+function squareIsFree(waterSet, cx, cz, radius) {
+  if (cx - radius < 0 || cx + radius >= GRID) return false;
+  if (cz - radius < 0 || cz + radius >= GRID) return false;
+  for (let zz = cz - radius; zz <= cz + radius; zz += 1) {
+    for (let xx = cx - radius; xx <= cx + radius; xx += 1) {
+      if (hasWaterCell(waterSet, xx, zz)) return false;
+    }
+  }
+  return true;
+}
+function findPlazaCenter(waterSet, bridge) {
+  const radius = PLAZA_RADIUS;
+  const min = radius + 1;
+  const max = GRID - radius - 2;
+  const candidates = [];
+  if (bridge.axis === "x") {
+    const cz = bridge.cz;
+    for (let cx = min; cx <= max; cx += 1) {
+      if (squareIsFree(waterSet, cx, cz, radius)) candidates.push({ cx, cz });
+    }
+  } else {
+    const cx = bridge.cx;
+    for (let cz = min; cz <= max; cz += 1) {
+      if (squareIsFree(waterSet, cx, cz, radius)) candidates.push({ cx, cz });
+    }
+  }
+  if (!candidates.length) return null;
+  const middle = (GRID - 1) / 2;
+  candidates.sort((a, b) => {
+    const da = bridge.axis === "x" ? Math.abs(a.cx - middle) : Math.abs(a.cz - middle);
+    const db = bridge.axis === "x" ? Math.abs(b.cx - middle) : Math.abs(b.cz - middle);
+    const va = bridge.axis === "x" ? a.cx : a.cz;
+    const vb = bridge.axis === "x" ? b.cx : b.cz;
+    return da - db || va - vb;
+  });
+  return candidates[0];
+}
+function pickTwo(values) {
+  if (values.length === 1) return [values[0]];
+  const half = GRID / 2;
+  const lower = values.filter((value) => value < half);
+  const upper = values.filter((value) => value >= half);
+  if (lower.length && upper.length) {
+    return [
+      lower[Math.floor(lower.length / 2)],
+      upper[Math.floor(upper.length / 2)]
+    ];
+  }
+  const first = values[Math.floor(values.length / 4)];
+  let second = values[Math.floor(3 * values.length / 4)];
+  if (second === first) second = values[values.length - 1];
+  return [first, second];
+}
+function makePlazaRing(plaza) {
+  const radius = PLAZA_RADIUS;
+  const x0 = cellCenter(plaza.cx - radius);
+  const x1 = cellCenter(plaza.cx + radius);
+  const z0 = cellCenter(plaza.cz - radius);
+  const z1 = cellCenter(plaza.cz + radius);
   return {
-    x0: a[0] - road.width / 2,
-    x1: a[0] + road.width / 2,
-    z0: Math.min(a[1], b[1]),
-    z1: Math.max(a[1], b[1])
+    x0,
+    x1,
+    z0,
+    z1,
+    points: [
+      [x0, z0],
+      [x1, z0],
+      [x1, z1],
+      [x0, z1],
+      [x0, z0]
+    ]
   };
 }
-function cellRect([cx, cz]) {
-  const x0 = -HALF + cx * CELL;
-  const z0 = -HALF + cz * CELL;
-  return { x0, x1: x0 + CELL, z0, z1: z0 + CELL };
+function markSegmentCells(state, x1, z1, x2, z2) {
+  if (z1 === z2) {
+    const cz = Math.round((z1 + HALF) / CELL - 0.5);
+    if (!inGrid(0, cz)) return;
+    const low2 = Math.min(x1, x2);
+    const high2 = Math.max(x1, x2);
+    for (let cx2 = 0; cx2 < GRID; cx2 += 1) {
+      const x = cellCenter(cx2);
+      if (x >= low2 - 1e-9 && x <= high2 + 1e-9) state.cells[cz][cx2].road = true;
+    }
+    return;
+  }
+  const cx = Math.round((x1 + HALF) / CELL - 0.5);
+  if (!inGrid(cx, 0)) return;
+  const low = Math.min(z1, z2);
+  const high = Math.max(z1, z2);
+  for (let cz = 0; cz < GRID; cz += 1) {
+    const z = cellCenter(cz);
+    if (z >= low - 1e-9 && z <= high + 1e-9) state.cells[cz][cx].road = true;
+  }
 }
-function overlaps(a, b, margin = 0) {
+function markRoadCells(state, roads) {
+  for (const road of roads) {
+    for (let i = 0; i < road.points.length - 1; i += 1) {
+      const [x1, z1] = road.points[i];
+      const [x2, z2] = road.points[i + 1];
+      markSegmentCells(state, x1, z1, x2, z2);
+    }
+  }
+}
+function generateRoads(state, water) {
+  const waterSet = new Set(water.cells.map(([cx, cz]) => cz * GRID + cx));
+  const plaza = findPlazaCenter(waterSet, water.bridge);
+  if (!plaza) throw new Error("no water-free plaza location found");
+  const ring = makePlazaRing(plaza);
+  const roads = [];
+  const add = (kind, width, points) => {
+    roads.push({ id: `r${roads.length}`, kind, width, points });
+  };
+  if (water.bridge.axis === "x") {
+    const z = cellCenter(water.bridge.cz);
+    const xStart = bridgeRoadPoints(water.bridge)[0][0];
+    const xEnd = bridgeRoadPoints(water.bridge)[1][0];
+    add("street", MAIN_WIDTH, [
+      [-22, z],
+      [xStart, z]
+    ]);
+    add("street", MAIN_WIDTH, [
+      [xEnd, z],
+      [22, z]
+    ]);
+    add("bridge", MAIN_WIDTH, bridgeRoadPoints(water.bridge));
+    add("street", RING_WIDTH, ring.points);
+    const freeColumns = [];
+    for (let cx = 1; cx <= GRID - 2; cx += 1) {
+      if (!columnHasWater(waterSet, cx)) freeColumns.push(cx);
+    }
+    for (const cx of pickTwo(freeColumns)) {
+      const x = cellCenter(cx);
+      add("lane", LANE_WIDTH, [
+        [x, -20],
+        [x, 20]
+      ]);
+    }
+  } else {
+    const x = cellCenter(water.bridge.cx);
+    const zStart = bridgeRoadPoints(water.bridge)[0][1];
+    const zEnd = bridgeRoadPoints(water.bridge)[1][1];
+    add("street", MAIN_WIDTH, [
+      [x, -22],
+      [x, zStart]
+    ]);
+    add("street", MAIN_WIDTH, [
+      [x, zEnd],
+      [x, 22]
+    ]);
+    add("bridge", MAIN_WIDTH, bridgeRoadPoints(water.bridge));
+    add("street", RING_WIDTH, ring.points);
+    const freeRows = [];
+    for (let cz = 1; cz <= GRID - 2; cz += 1) {
+      if (!rowHasWater(waterSet, cz)) freeRows.push(cz);
+    }
+    for (const cz of pickTwo(freeRows)) {
+      const z = cellCenter(cz);
+      add("lane", LANE_WIDTH, [
+        [-20, z],
+        [20, z]
+      ]);
+    }
+  }
+  state.roads = roads;
+  state.plaza = { cx: plaza.cx, cz: plaza.cz, radiusCells: PLAZA_RADIUS };
+  markRoadCells(state, roads);
+  return roads;
+}
+
+// src/generate/districts.js
+var DISTRICT_KINDS = ["old-town", "modern", "park", "harbour"];
+function adjacentToWater(waterSet, cx, cz) {
+  const neighbours = [
+    [cx - 1, cz],
+    [cx + 1, cz],
+    [cx, cz - 1],
+    [cx, cz + 1]
+  ];
+  return neighbours.some(
+    ([nx, nz]) => inGrid(nx, nz) && waterSet.has(nz * GRID + nx)
+  );
+}
+function generateDistricts(state, water, rng) {
+  const waterSet = new Set(water.cells.map(([cx, cz]) => cz * GRID + cx));
+  const axis = water.bridge.axis;
+  const bandHalf = 6;
+  const bandCenter = axis === "x" ? water.bridge.cz : water.bridge.cx;
+  let bandLow = bandCenter - bandHalf;
+  let bandHigh = bandCenter + bandHalf;
+  if (bandLow < 0) {
+    bandHigh -= bandLow;
+    bandLow = 0;
+  }
+  if (bandHigh >= GRID) {
+    bandLow -= bandHigh - (GRID - 1);
+    bandHigh = GRID - 1;
+    bandLow = Math.max(0, bandLow);
+  }
+  const modernHigh = rng.chance(0.5);
+  const buckets = new Map(DISTRICT_KINDS.map((kind) => [kind, []]));
+  for (let cz = 0; cz < GRID; cz += 1) {
+    for (let cx = 0; cx < GRID; cx += 1) {
+      if (waterSet.has(cz * GRID + cx)) continue;
+      let kind;
+      if (axis === "x") {
+        const inOldTown = cz >= bandLow && cz <= bandHigh;
+        const east = cx >= GRID / 2;
+        kind = inOldTown ? "old-town" : east === modernHigh ? "modern" : "park";
+      } else {
+        const inOldTown = cx >= bandLow && cx <= bandHigh;
+        const south = cz >= GRID / 2;
+        kind = inOldTown ? "old-town" : south === modernHigh ? "modern" : "park";
+      }
+      if (adjacentToWater(waterSet, cx, cz)) kind = "harbour";
+      buckets.get(kind).push([cx, cz]);
+      state.cells[cz][cx].district = kind;
+    }
+  }
+  return DISTRICT_KINDS.map((kind, index) => ({
+    id: `d${index}`,
+    kind,
+    cells: buckets.get(kind)
+  }));
+}
+
+// src/generate/buildings.js
+var HOUSE_TARGET = 32;
+var TILE_MARGIN = 1;
+function footprintBox(building) {
+  const [width, depth] = building.footprint;
+  const swapped = building.rotation === 90 || building.rotation === 270;
+  const halfX = (swapped ? depth : width) / 2;
+  const halfZ = (swapped ? width : depth) / 2;
+  return {
+    x0: building.x - halfX,
+    x1: building.x + halfX,
+    z0: building.z - halfZ,
+    z1: building.z + halfZ
+  };
+}
+function overlapBoxes(a, b, margin = 0) {
   return a.x0 < b.x1 + margin && a.x1 > b.x0 - margin && a.z0 < b.z1 + margin && a.z1 > b.z0 - margin;
 }
-function houseBox(house) {
-  const swapped = house.rotation === 90 || house.rotation === 270;
-  const halfX = (swapped ? house.depth : house.width) / 2;
-  const halfZ = (swapped ? house.width : house.depth) / 2;
-  return {
-    x0: house.x - halfX,
-    x1: house.x + halfX,
-    z0: house.z - halfZ,
-    z1: house.z + halfZ
-  };
+function cellAtWorld(x, z) {
+  const cx = Math.floor((x + HALF) / CELL);
+  const cz = Math.floor((z + HALF) / CELL);
+  return inGrid(cx, cz) ? { cx, cz } : null;
 }
-function makeCandidates() {
-  const step = 3.4;
-  const candidates = [];
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 13; i += 1) {
-      const x = -20.4 + i * step;
-      candidates.push({
-        x,
-        z: side * 3.2,
-        rotation: side < 0 ? 0 : 180,
-        road: "main"
+function roadSegments(roads) {
+  const segments = [];
+  for (const road of roads) {
+    for (let i = 0; i < road.points.length - 1; i += 1) {
+      const [x1, z1] = road.points[i];
+      const [x2, z2] = road.points[i + 1];
+      if (x1 === x2 && z1 === z2) continue;
+      segments.push({
+        road,
+        x1,
+        z1,
+        x2,
+        z2,
+        horizontal: z1 === z2,
+        width: road.width
       });
     }
   }
-  for (const laneX of LANE_X) {
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 12; i += 1) {
-        const z = -18.7 + i * step;
-        candidates.push({
-          x: laneX + side * 3,
-          z,
-          rotation: side < 0 ? 90 : 270,
-          road: "lane"
-        });
+  return segments;
+}
+function pointDistanceToSegment(x, z, x1, z1, x2, z2) {
+  if (z1 === z2) {
+    const low2 = Math.min(x1, x2);
+    const high2 = Math.max(x1, x2);
+    const clamped2 = Math.min(high2, Math.max(low2, x));
+    return Math.hypot(x - clamped2, z - z1);
+  }
+  const low = Math.min(z1, z2);
+  const high = Math.max(z1, z2);
+  const clamped = Math.min(high, Math.max(low, z));
+  return Math.hypot(x - x1, z - clamped);
+}
+function distanceToRoads(x, z, roads) {
+  let best = Infinity;
+  for (const segment of roadSegments(roads)) {
+    const distance = pointDistanceToSegment(
+      x,
+      z,
+      segment.x1,
+      segment.z1,
+      segment.x2,
+      segment.z2
+    );
+    if (distance < best) best = distance;
+  }
+  return best;
+}
+function pointOnRoad(x, z, roads, tolerance = 0) {
+  for (const segment of roadSegments(roads)) {
+    const half = segment.width / 2 + tolerance;
+    if (segment.horizontal) {
+      const low = Math.min(segment.x1, segment.x2);
+      const high = Math.max(segment.x1, segment.x2);
+      if (Math.abs(z - segment.z1) <= half && x >= low - tolerance && x <= high + tolerance) {
+        return true;
+      }
+    } else {
+      const low = Math.min(segment.z1, segment.z2);
+      const high = Math.max(segment.z1, segment.z2);
+      if (Math.abs(x - segment.x1) <= half && z >= low - tolerance && z <= high + tolerance) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+function footprintHitsRoads(box, roads) {
+  for (const segment of roadSegments(roads)) {
+    const half = segment.width / 2;
+    const rect = segment.horizontal ? {
+      x0: Math.min(segment.x1, segment.x2),
+      x1: Math.max(segment.x1, segment.x2),
+      z0: segment.z1 - half,
+      z1: segment.z1 + half
+    } : {
+      x0: segment.x1 - half,
+      x1: segment.x1 + half,
+      z0: Math.min(segment.z1, segment.z2),
+      z1: Math.max(segment.z1, segment.z2)
+    };
+    if (overlapBoxes(box, rect)) return true;
+  }
+  return false;
+}
+function overlappingCells(box) {
+  const cells = [];
+  const cx0 = Math.max(0, Math.floor((box.x0 + HALF) / CELL));
+  const cx1 = Math.min(GRID - 1, Math.floor((box.x1 + HALF - 1e-6) / CELL));
+  const cz0 = Math.max(0, Math.floor((box.z0 + HALF) / CELL));
+  const cz1 = Math.min(GRID - 1, Math.floor((box.z1 + HALF - 1e-6) / CELL));
+  for (let cz = cz0; cz <= cz1; cz += 1) {
+    for (let cx = cx0; cx <= cx1; cx += 1) cells.push([cx, cz]);
+  }
+  return cells;
+}
+function canPlaceBuilding(state, roads, building, options = {}) {
+  const box = footprintBox(building);
+  const limit = HALF - TILE_MARGIN;
+  if (box.x0 < -limit || box.x1 > limit || box.z0 < -limit || box.z1 > limit) {
+    return false;
+  }
+  const centerCell = cellAtWorld(building.x, building.z);
+  if (!centerCell) return false;
+  if (options.targetDistrict && state.cells[centerCell.cz][centerCell.cx].district !== options.targetDistrict) {
+    return false;
+  }
+  for (const [cx, cz] of overlappingCells(box)) {
+    const cell = state.cells[cz][cx];
+    if (cell.water) return false;
+    if (!options.allowPark && cell.district === "park") return false;
+  }
+  if (footprintHitsRoads(box, roads)) return false;
+  if (distanceToRoads(building.x, building.z, roads) > 3 + 1e-9) return false;
+  for (const other of state.buildings) {
+    if (overlapBoxes(box, footprintBox(other), 0.16)) return false;
+  }
+  for (const zone of state.reservedZones) {
+    if (overlapBoxes(box, zone)) return false;
+  }
+  return true;
+}
+function frontageCandidates(state, roads, options = {}) {
+  const step = options.step ?? 3;
+  const margin = options.margin ?? 1.5;
+  const centerX = state.plaza ? cellCenter(state.plaza.cx) : 0;
+  const centerZ = state.plaza ? cellCenter(state.plaza.cz) : 0;
+  const candidates = [];
+  for (const road of roads) {
+    if (road.kind === "bridge") continue;
+    const points = road.points;
+    const closed = points.length > 2 && points[0][0] === points[points.length - 1][0] && points[0][1] === points[points.length - 1][1];
+    for (let i = 0; i < points.length - 1; i += 1) {
+      const [x1, z1] = points[i];
+      const [x2, z2] = points[i + 1];
+      if (z1 === z2) {
+        const low = Math.min(x1, x2);
+        const high = Math.max(x1, x2);
+        const sign = Math.sign(z1 - centerZ);
+        const sides = closed ? sign === 0 ? [] : [sign] : [-1, 1];
+        for (const side of sides) {
+          for (let anchor = low + margin; anchor <= high - margin + 1e-9; anchor += step) {
+            candidates.push({
+              orientation: "horizontal",
+              side,
+              fixed: z1,
+              anchor,
+              roadHalf: road.width / 2,
+              rotation: side < 0 ? 0 : 180
+            });
+          }
+        }
+      } else if (x1 === x2) {
+        const low = Math.min(z1, z2);
+        const high = Math.max(z1, z2);
+        const sign = Math.sign(x1 - centerX);
+        const sides = closed ? sign === 0 ? [] : [sign] : [-1, 1];
+        for (const side of sides) {
+          for (let anchor = low + margin; anchor <= high - margin + 1e-9; anchor += step) {
+            candidates.push({
+              orientation: "vertical",
+              side,
+              fixed: x1,
+              anchor,
+              roadHalf: road.width / 2,
+              rotation: side < 0 ? 90 : 270
+            });
+          }
+        }
       }
     }
   }
   return candidates;
 }
-function makeHouse(rng, candidate, index) {
-  const width = rng.range(2.4, 3);
-  const depth = rng.range(2.1, 2.6);
-  const floors = rng.int(1, 3);
-  const roofHeight = rng.range(1.35, 1.9);
-  const wall = rng.pick(palette_default.plaster);
-  const roof = rng.pick(palette_default.roofs);
-  const style = rng.int(0, 3);
-  const hasChimney = rng.chance(0.85);
-  const chimney = hasChimney ? {
-    x: rng.range(-width * 0.3, width * 0.3),
-    z: rng.range(-depth * 0.18, depth * 0.18),
-    top: rng.range(0.45, 0.75),
-    width: rng.range(0.34, 0.46)
-  } : null;
+function frontagePosition(candidate, footprint, gap = 0.2) {
+  const halfDepth = footprint[1] / 2;
+  const offset = candidate.roadHalf + gap + halfDepth;
+  if (candidate.orientation === "horizontal") {
+    return {
+      x: candidate.anchor,
+      z: candidate.fixed + candidate.side * offset,
+      rotation: candidate.rotation
+    };
+  }
   return {
-    id: `h${index}`,
-    x: candidate.x,
-    z: candidate.z,
-    rotation: candidate.rotation,
-    width,
-    depth,
-    floors,
-    floorHeight: 1.4,
-    roof: "gable",
-    roofHeight,
-    wall,
-    roofColor: roof,
-    style,
-    chimney
+    x: candidate.fixed + candidate.side * offset,
+    z: candidate.anchor,
+    rotation: candidate.rotation
   };
 }
-function placeHouses(rng, waterCells, roads, bridge) {
-  const obstacles = [
-    ...waterCells.map((cell) => ({ rect: cellRect(cell), margin: 0.35 })),
-    ...roads.map((road) => ({ rect: segmentRect(road), margin: 0.25 })),
-    {
-      rect: {
-        x0: bridge.xMin,
-        x1: bridge.xMax,
-        z0: bridge.z - bridge.width / 2,
-        z1: bridge.z + bridge.width / 2
-      },
-      margin: 0.25
-    }
-  ];
-  const placed = [];
-  const candidates = rng.shuffle(makeCandidates());
-  const tryPlace = (candidate) => {
-    if (placed.length >= HOUSE_COUNT) return true;
-    const house = makeHouse(rng, candidate, placed.length);
-    const box = houseBox(house);
-    const limit = HALF - HOUSE_MARGIN;
-    if (box.x0 < -limit || box.x1 > limit || box.z0 < -limit || box.z1 > limit) {
-      return false;
-    }
-    if (obstacles.some(({ rect, margin }) => overlaps(box, rect, margin))) return false;
-    if (placed.some((other) => overlaps(box, houseBox(other), 0.28))) return false;
-    placed.push(house);
-    return placed.length >= HOUSE_COUNT;
+function makeHouse(rng, candidate) {
+  const kind = rng.chance(0.6) ? "house" : "townhouse";
+  const floors = kind === "townhouse" ? rng.int(2, 3) : rng.int(1, 3);
+  const width = kind === "townhouse" ? rng.range(1.8, 2.2) : rng.range(2, 2.5);
+  const depth = kind === "townhouse" ? rng.range(1.8, 2.2) : rng.range(1.8, 2.2);
+  const roof = rng.chance(0.7) ? "gable" : "hip";
+  const wall = rng.pick(palette_default.plaster);
+  const roofColor = rng.pick(palette_default.roofs);
+  const footprint = [width, depth];
+  const position = frontagePosition(candidate, footprint, 0.25);
+  return {
+    kind,
+    x: position.x,
+    z: position.z,
+    rotation: position.rotation,
+    floors,
+    footprint,
+    roof,
+    palette: { wall, roof: roofColor }
   };
-  for (const candidate of candidates) {
-    if (tryPlace(candidate)) break;
+}
+function makeModern(rng, candidate, floors) {
+  const footprint = [rng.range(3.2, 3.8), rng.range(2.6, 3)];
+  const wall = rng.pick([palette_default.modern.concrete, palette_default.modern.steel]);
+  const roofColor = rng.pick([palette_default.modern.glass, palette_default.modern.concrete]);
+  const position = frontagePosition(candidate, footprint, 0.2);
+  return {
+    kind: "modern",
+    x: position.x,
+    z: position.z,
+    rotation: position.rotation,
+    floors,
+    footprint,
+    roof: "flat",
+    palette: { wall, roof: roofColor }
+  };
+}
+function generateBuildings(state, water, roads, districts, rng) {
+  const placed = [];
+  let houseCount = 0;
+  const houseCandidates = frontageCandidates(state, roads, {
+    step: 2.7,
+    margin: 1.3
+  });
+  for (const candidate of houseCandidates) {
+    if (houseCount >= HOUSE_TARGET) break;
+    const building = makeHouse(rng, candidate);
+    if (canPlaceBuilding(state, roads, building, { targetDistrict: "old-town" })) {
+      state.buildings.push(building);
+      placed.push(building);
+      houseCount += 1;
+    }
   }
-  if (placed.length < HOUSE_COUNT) {
-    const fillers = [];
-    for (let z = -18.7; z <= 18.71; z += 3.4) {
-      for (let x = -18.7; x <= 18.71; x += 3.4) {
-        fillers.push({ x, z, rotation: rng.pick([0, 90, 180, 270]), road: "fill" });
-      }
+  let modernCount = 0;
+  const modernTarget = rng.int(2, 4);
+  const modernCandidates = frontageCandidates(state, roads, {
+    step: 4.1,
+    margin: 2
+  });
+  for (const candidate of modernCandidates) {
+    if (modernCount >= modernTarget) break;
+    const building = makeModern(rng, candidate, rng.int(9, 10));
+    if (canPlaceBuilding(state, roads, building, { targetDistrict: "modern" })) {
+      state.buildings.push(building);
+      placed.push(building);
+      modernCount += 1;
     }
-    for (const candidate of rng.shuffle(fillers)) {
-      if (tryPlace(candidate)) break;
-    }
+  }
+  if (houseCount < 25) {
+    throw new Error(`only ${houseCount} old-town houses could be placed`);
+  }
+  if (modernCount < 2) {
+    throw new Error(`only ${modernCount} modern blocks could be placed`);
   }
   return placed;
 }
-function makeClouds(rng) {
-  const clouds = [];
-  for (let i = 0; i < 18; i += 1) {
-    const below = i < 6;
-    const high = i >= 16;
-    const angle = i / 18 * Math.PI * 2 + rng.range(-0.22, 0.22);
-    const radius = below ? rng.range(10, 32) : high ? rng.range(42, 60) : rng.range(38, 56);
-    const y = below ? rng.range(-22, -14) : high ? rng.range(6, 12) : rng.range(-12, -2);
-    const scale = below ? rng.range(1.6, 3) : rng.range(2, 3.6);
-    const lobeCount = rng.int(3, 5);
-    const lobes = [];
-    for (let j = 0; j < lobeCount; j += 1) {
-      lobes.push({
-        x: rng.range(-1.6, 1.6) * scale,
-        y: rng.range(-0.35, 0.35) * scale,
-        z: rng.range(-1.1, 1.1) * scale,
-        rx: rng.range(0.8, 1.5) * scale,
-        ry: rng.range(0.55, 0.95) * scale,
-        rz: rng.range(0.75, 1.25) * scale
-      });
+
+// src/generate/landmarks.js
+function placeClocktower(state, water, roads) {
+  const plazaX = cellCenter(state.plaza.cx);
+  const plazaZ = cellCenter(state.plaza.cz);
+  const offRoad = [-2.1, 2.1];
+  const alongRoad = [-1.2, 0, 1.2];
+  const offsets = water.bridge.axis === "x" ? offRoad.flatMap((dz) => alongRoad.map((dx) => [dx, dz])) : offRoad.flatMap((dx) => alongRoad.map((dz) => [dx, dz]));
+  offsets.sort();
+  for (const [ox, oz] of offsets) {
+    const building = {
+      kind: "clocktower",
+      x: plazaX + ox,
+      z: plazaZ + oz,
+      rotation: 0,
+      floors: 4,
+      footprint: [1.6, 1.6],
+      roof: "spire",
+      palette: { wall: palette_default.plaster[0], roof: palette_default.roofs[1] }
+    };
+    if (canPlaceBuilding(state, roads, building, { targetDistrict: "old-town" })) {
+      state.buildings.push(building);
+      return building;
     }
-    clouds.push({
-      id: `c${i}`,
-      x: Math.cos(angle) * radius,
-      y,
-      z: Math.sin(angle) * radius,
-      lobes
-    });
   }
-  return clouds;
+  throw new Error("could not place clocktower");
 }
-function generateSpike(seed) {
+function placeMarkethall(state, roads) {
+  const footprint = [2.8, 2];
+  const plazaX = cellCenter(state.plaza.cx);
+  const plazaZ = cellCenter(state.plaza.cz);
+  const candidates = frontageCandidates(state, roads, { step: 1, margin: 0.8 }).map((candidate) => {
+    const position = frontagePosition(candidate, footprint, 0.25);
+    return {
+      position,
+      distance: Math.hypot(position.x - plazaX, position.z - plazaZ)
+    };
+  }).sort(
+    (a, b) => a.distance - b.distance || a.position.x - b.position.x || a.position.z - b.position.z
+  );
+  for (const { position } of candidates) {
+    const building = {
+      kind: "markethall",
+      x: position.x,
+      z: position.z,
+      rotation: position.rotation,
+      floors: 1,
+      footprint,
+      roof: "gable",
+      palette: { wall: palette_default.plaster[0], roof: palette_default.roofs[0] }
+    };
+    if (canPlaceBuilding(state, roads, building, { targetDistrict: "old-town" })) {
+      state.buildings.push(building);
+      state.marketHall = building;
+      const box = footprintBox(building);
+      state.reservedZones.push({
+        x0: box.x0 - 1.4,
+        x1: box.x1 + 1.4,
+        z0: box.z0 - 1.4,
+        z1: box.z1 + 1.4
+      });
+      return building;
+    }
+  }
+  throw new Error("could not place market hall");
+}
+function placeLighthouse(state, water, roads, rng) {
+  if (water.kind !== "bay") return null;
+  const candidates = [];
+  for (let cz = 1; cz < GRID - 1; cz += 1) {
+    for (let cx = 1; cx < GRID - 1; cx += 1) {
+      if (state.cells[cz][cx].district !== "harbour") continue;
+      const adjacent = [
+        [cx - 1, cz],
+        [cx + 1, cz],
+        [cx, cz - 1],
+        [cx, cz + 1]
+      ].some(
+        ([nx, nz]) => inGrid(nx, nz) && state.cells[nz][nx].water
+      );
+      if (adjacent) candidates.push({ cx, cz });
+    }
+  }
+  for (const { cx, cz } of rng.shuffle(candidates)) {
+    const building = {
+      kind: "lighthouse",
+      x: cellCenter(cx),
+      z: cellCenter(cz),
+      rotation: 0,
+      floors: 2,
+      footprint: [1.2, 1.2],
+      roof: "spire",
+      palette: { wall: palette_default.snow, roof: palette_default.roofs[0] }
+    };
+    if (canPlaceBuilding(state, roads, building, { targetDistrict: "harbour" })) {
+      state.buildings.push(building);
+      return building;
+    }
+  }
+  throw new Error("could not place lighthouse");
+}
+function placeFountain(state, roads) {
+  const cells = [];
+  for (let cz = 1; cz < GRID - 1; cz += 1) {
+    for (let cx = 1; cx < GRID - 1; cx += 1) {
+      if (state.cells[cz][cx].district !== "park") continue;
+      const x = cellCenter(cx);
+      const z = cellCenter(cz);
+      if (distanceToRoads(x, z, roads) <= 3) cells.push({ cx, cz, x, z });
+    }
+  }
+  if (!cells.length) throw new Error("could not place fountain");
+  const centroidX = cells.reduce((sum, cell) => sum + cell.x, 0) / cells.length;
+  const centroidZ = cells.reduce((sum, cell) => sum + cell.z, 0) / cells.length;
+  cells.sort(
+    (a, b) => Math.hypot(a.x - centroidX, a.z - centroidZ) - Math.hypot(b.x - centroidX, b.z - centroidZ) || a.x - b.x || a.z - b.z
+  );
+  for (const cell of cells) {
+    const building = {
+      kind: "fountain",
+      x: cell.x,
+      z: cell.z,
+      rotation: 0,
+      floors: 1,
+      footprint: [1.4, 1.4],
+      roof: "flat",
+      palette: { wall: palette_default.kerb, roof: palette_default.water.surface }
+    };
+    if (canPlaceBuilding(state, roads, building, {
+      targetDistrict: "park",
+      allowPark: true
+    })) {
+      state.buildings.push(building);
+      return building;
+    }
+  }
+  throw new Error("could not place fountain");
+}
+function generateLandmarks(state, water, roads, districts, rng) {
+  const placed = [];
+  placed.push(placeClocktower(state, water, roads));
+  placed.push(placeMarkethall(state, roads));
+  const lighthouse = placeLighthouse(state, water, roads, rng);
+  if (lighthouse) placed.push(lighthouse);
+  placed.push(placeFountain(state, roads));
+  return placed;
+}
+
+// src/generate/props.js
+var MAX_COORD = HALF - 1.5;
+function withinMargin(x, z) {
+  return Math.abs(x) <= MAX_COORD && Math.abs(z) <= MAX_COORD;
+}
+function pointDistanceToBox(x, z, box) {
+  const dx = Math.max(box.x0 - x, 0, x - box.x1);
+  const dz = Math.max(box.z0 - z, 0, z - box.z1);
+  return Math.hypot(dx, dz);
+}
+function pointInAnyBox(x, z, boxes, pad) {
+  return boxes.some(
+    (box) => x > box.x0 - pad && x < box.x1 + pad && z > box.z0 - pad && z < box.z1 + pad
+  );
+}
+function nearExistingProp(x, z, props, minDistance) {
+  return props.some(
+    (prop) => Math.hypot(x - prop.x, z - prop.z) < minDistance
+  );
+}
+function pointIsWater(state, x, z) {
+  const cell = cellAtWorld(x, z);
+  return Boolean(cell && state.cells[cell.cz][cell.cx].water);
+}
+function pointDistrict(state, x, z) {
+  const cell = cellAtWorld(x, z);
+  return cell ? state.cells[cell.cz][cell.cx].district : null;
+}
+function isFreePoint(state, roads, boxes, props, x, z, options = {}) {
+  if (!withinMargin(x, z)) return false;
+  if (pointIsWater(state, x, z)) return false;
+  if (pointOnRoad(x, z, roads, 0.05)) return false;
+  if (!options.allowPark && pointDistrict(state, x, z) === "park") return false;
+  if (pointInAnyBox(x, z, boxes, options.boxPad ?? 0.25)) return false;
+  if (nearExistingProp(x, z, props, options.minDistance ?? 0.75)) return false;
+  return true;
+}
+function addProp(props, kind, x, z, rotation, variant) {
+  const prop = { kind, x, z, rotation, variant };
+  props.push(prop);
+  return prop;
+}
+function placeStalls(state, roads, boxes, props, rng) {
+  const market = state.buildings.find((building) => building.kind === "markethall");
+  if (!market) throw new Error("market hall missing before stalls");
+  const box = footprintBox(market);
+  const candidates = [];
+  for (let z = box.z0 - 1.6; z <= box.z1 + 1.6; z += 0.4) {
+    for (let x = box.x0 - 1.6; x <= box.x1 + 1.6; x += 0.4) {
+      const distance = pointDistanceToBox(x, z, box);
+      if (distance >= 0.65 && distance <= 1.6) candidates.push({ x, z });
+    }
+  }
+  let count = 0;
+  for (const { x, z } of rng.shuffle(candidates)) {
+    if (count >= 5) break;
+    if (!isFreePoint(state, roads, boxes, props, x, z, { minDistance: 0.75 })) {
+      continue;
+    }
+    addProp(
+      props,
+      "stall",
+      x,
+      z,
+      rng.pick([0, 90, 180, 270]),
+      rng.int(0, 2)
+    );
+    count += 1;
+  }
+  if (count < 4) throw new Error(`only ${count} market stalls could be placed`);
+}
+function placeBenches(state, roads, boxes, props, rng) {
+  const fountain = state.buildings.find((building) => building.kind === "fountain");
+  if (!fountain) throw new Error("park fountain missing before benches");
+  const box = footprintBox(fountain);
+  const candidates = [];
+  for (let z = box.z0 - 2.2; z <= box.z1 + 2.2; z += 0.35) {
+    for (let x = box.x0 - 2.2; x <= box.x1 + 2.2; x += 0.35) {
+      const distance = pointDistanceToBox(x, z, box);
+      if (distance >= 0.7 && distance <= 2.1) candidates.push({ x, z });
+    }
+  }
+  let count = 0;
+  for (const { x, z } of rng.shuffle(candidates)) {
+    if (count >= 4) break;
+    if (pointDistrict(state, x, z) !== "park") continue;
+    if (!isFreePoint(state, roads, boxes, props, x, z, {
+      allowPark: true,
+      minDistance: 0.8
+    })) {
+      continue;
+    }
+    addProp(
+      props,
+      "bench",
+      x,
+      z,
+      rng.pick([0, 90, 180, 270]),
+      rng.int(0, 2)
+    );
+    count += 1;
+  }
+}
+function placeQuayProps(state, roads, boxes, props, rng) {
+  const cells = [];
+  for (let cz = 1; cz < GRID - 1; cz += 1) {
+    for (let cx = 1; cx < GRID - 1; cx += 1) {
+      const cell = state.cells[cz][cx];
+      if (cell.district !== "harbour" || cell.water || cell.road) continue;
+      cells.push([cx, cz]);
+    }
+  }
+  const shuffled = rng.shuffle(cells);
+  let cursor = 0;
+  const placeKind = (kind, count) => {
+    const selected = [];
+    while (selected.length < count && cursor < shuffled.length) {
+      const [cx, cz] = shuffled[cursor];
+      cursor += 1;
+      const cell = state.cells[cz][cx];
+      if (cell.water || cell.road) continue;
+      const x = cellCenter(cx);
+      const z = cellCenter(cz);
+      if (!isFreePoint(state, roads, boxes, props, x, z, { minDistance: 0.75 })) {
+        continue;
+      }
+      addProp(
+        props,
+        kind,
+        x,
+        z,
+        rng.pick([0, 90, 180, 270]),
+        rng.int(0, 2)
+      );
+      selected.push({ x, z });
+    }
+    return selected;
+  };
+  placeKind("bollard", 5);
+  placeKind("crate", 3);
+}
+function placeBoats(state, water, boxes, props, rng) {
+  const bridgeCells = /* @__PURE__ */ new Set();
+  for (let i = 0; i < water.bridge.lengthCells; i += 1) {
+    const cx = water.bridge.axis === "x" ? water.bridge.cx + i : water.bridge.cx;
+    const cz = water.bridge.axis === "x" ? water.bridge.cz : water.bridge.cz + i;
+    bridgeCells.add(cz * GRID + cx);
+  }
+  const cells = water.cells.filter(
+    ([cx, cz]) => cx >= 1 && cx < GRID - 1 && cz >= 1 && cz < GRID - 1 && !bridgeCells.has(cz * GRID + cx)
+  );
+  let count = 0;
+  for (const [cx, cz] of rng.shuffle(cells)) {
+    if (count >= 4) break;
+    const x = cellCenter(cx);
+    const z = cellCenter(cz);
+    if (nearExistingProp(x, z, props, 1.5)) continue;
+    if (pointInAnyBox(x, z, boxes, 0.2)) continue;
+    addProp(
+      props,
+      "boat",
+      x,
+      z,
+      rng.pick([0, 90, 180, 270]),
+      rng.int(0, 2)
+    );
+    count += 1;
+  }
+  if (count < 3) throw new Error(`only ${count} boats could be placed`);
+}
+function placeParkedCars(state, roads, boxes, props, rng) {
+  const candidates = [];
+  for (const segment of roadSegments(roads)) {
+    if (segment.road.kind === "bridge") continue;
+    const step = 6;
+    const margin = 2;
+    if (segment.horizontal) {
+      const low = Math.min(segment.x1, segment.x2);
+      const high = Math.max(segment.x1, segment.x2);
+      for (let anchor = low + margin; anchor <= high - margin + 1e-9; anchor += step) {
+        for (const side of [-1, 1]) {
+          const lateral = segment.width / 2 - 0.35;
+          candidates.push({
+            x: anchor,
+            z: segment.z1 + side * lateral,
+            rotation: 0
+          });
+        }
+      }
+    } else {
+      const low = Math.min(segment.z1, segment.z2);
+      const high = Math.max(segment.z1, segment.z2);
+      for (let anchor = low + margin; anchor <= high - margin + 1e-9; anchor += step) {
+        for (const side of [-1, 1]) {
+          const lateral = segment.width / 2 - 0.35;
+          candidates.push({
+            x: segment.x1 + side * lateral,
+            z: anchor,
+            rotation: 90
+          });
+        }
+      }
+    }
+  }
+  let count = 0;
+  for (const candidate of rng.shuffle(candidates)) {
+    if (count >= 4) break;
+    const { x, z, rotation } = candidate;
+    if (!withinMargin(x, z)) continue;
+    if (pointIsWater(state, x, z)) continue;
+    if (!pointOnRoad(x, z, roads, 0)) continue;
+    if (pointInAnyBox(x, z, boxes, 0.15)) continue;
+    if (nearExistingProp(x, z, props, 0.9)) continue;
+    addProp(props, "car", x, z, rotation, rng.int(0, 4));
+    count += 1;
+  }
+}
+function placeLamps(state, roads, boxes, props, rng) {
+  const candidates = rng.shuffle(
+    frontageCandidates(state, roads, { step: 4, margin: 1 })
+  );
+  let count = 0;
+  for (const candidate of candidates) {
+    if (count >= 26) break;
+    const offset = candidate.roadHalf + 0.14;
+    const x = candidate.orientation === "horizontal" ? candidate.anchor : candidate.fixed + candidate.side * offset;
+    const z = candidate.orientation === "horizontal" ? candidate.fixed + candidate.side * offset : candidate.anchor;
+    if (!isFreePoint(state, roads, boxes, props, x, z, {
+      minDistance: 0.65,
+      boxPad: 0.04
+    })) {
+      continue;
+    }
+    addProp(props, "lamp", x, z, candidate.rotation, rng.int(0, 2));
+    count += 1;
+  }
+  if (count < 20) throw new Error(`only ${count} streetlamps could be placed`);
+}
+function placeTrees(state, roads, boxes, props, rng) {
+  const parkCells = [];
+  const otherCells = [];
+  for (let cz = 1; cz < GRID - 1; cz += 1) {
+    for (let cx = 1; cx < GRID - 1; cx += 1) {
+      const cell = state.cells[cz][cx];
+      if (cell.water || cell.road) continue;
+      if (cell.district === "park") parkCells.push([cx, cz]);
+      else otherCells.push([cx, cz]);
+    }
+  }
+  const shuffledPark = rng.shuffle(parkCells);
+  const shuffledOther = rng.shuffle(otherCells);
+  let parkCount = 0;
+  let total = 0;
+  const tryTree = ([cx, cz]) => {
+    const x = cellCenter(cx);
+    const z = cellCenter(cz);
+    if (!isFreePoint(state, roads, boxes, props, x, z, {
+      allowPark: true,
+      minDistance: 0.8
+    })) {
+      return false;
+    }
+    const kind = rng.chance(0.7) ? "tree" : "conifer";
+    addProp(
+      props,
+      kind,
+      x,
+      z,
+      rng.pick([0, 90, 180, 270]),
+      rng.int(0, 2)
+    );
+    total += 1;
+    return true;
+  };
+  let parkIndex = 0;
+  let otherIndex = 0;
+  while (parkCount < 12 && parkIndex < shuffledPark.length) {
+    if (tryTree(shuffledPark[parkIndex])) parkCount += 1;
+    parkIndex += 1;
+  }
+  while (total < 40 && otherIndex < shuffledOther.length) {
+    tryTree(shuffledOther[otherIndex]);
+    otherIndex += 1;
+  }
+  while (total < 40 && parkIndex < shuffledPark.length) {
+    if (tryTree(shuffledPark[parkIndex])) parkCount += 1;
+    parkIndex += 1;
+  }
+  if (total < 30) throw new Error(`only ${total} trees could be placed`);
+  if (parkCount < 6) throw new Error(`only ${parkCount} park trees could be placed`);
+}
+function generateProps(state, water, roads, districts, rng) {
+  const props = [];
+  const boxes = state.buildings.map(footprintBox);
+  placeStalls(state, roads, boxes, props, rng);
+  placeBenches(state, roads, boxes, props, rng);
+  placeQuayProps(state, roads, boxes, props, rng);
+  placeBoats(state, water, boxes, props, rng);
+  placeParkedCars(state, roads, boxes, props, rng);
+  placeLamps(state, roads, boxes, props, rng);
+  placeTrees(state, roads, boxes, props, rng);
+  state.props = props;
+  return props;
+}
+
+// src/generate/traffic.js
+function findRing(roads) {
+  return roads.find(
+    (road) => road.points.length >= 5 && road.points[0][0] === road.points[road.points.length - 1][0] && road.points[0][1] === road.points[road.points.length - 1][1]
+  );
+}
+function ringBounds(ring) {
+  const xs = ring.points.map(([x]) => x);
+  const zs = ring.points.map(([, z]) => z);
+  const x0 = Math.min(...xs);
+  const x1 = Math.max(...xs);
+  const z0 = Math.min(...zs);
+  const z1 = Math.max(...zs);
+  return { x0, x1, z0, z1, xMid: (x0 + x1) / 2, zMid: (z0 + z1) / 2 };
+}
+function carLoops(ring, bridgeAxis) {
+  const { x0, x1, z0, z1, xMid, zMid } = ringBounds(ring);
+  const outer = [
+    [x0, z0],
+    [xMid, z0],
+    [x1, z0],
+    [x1, zMid],
+    [x1, z1],
+    [xMid, z1],
+    [x0, z1],
+    [x0, zMid]
+  ];
+  if (bridgeAxis === "x") {
+    const upper = [
+      [x0, z0],
+      [xMid, z0],
+      [x1, z0],
+      [x1, zMid],
+      [xMid, zMid],
+      [x0, zMid]
+    ];
+    const lower = [
+      [x0, zMid],
+      [xMid, zMid],
+      [x1, zMid],
+      [x1, z1],
+      [xMid, z1],
+      [x0, z1]
+    ];
+    return [outer, upper, lower];
+  }
+  const left = [
+    [x0, z0],
+    [x0, zMid],
+    [x0, z1],
+    [xMid, z1],
+    [xMid, zMid],
+    [xMid, z0]
+  ];
+  const right = [
+    [xMid, z0],
+    [xMid, zMid],
+    [xMid, z1],
+    [x1, z1],
+    [x1, zMid],
+    [x1, z0]
+  ];
+  return [outer, left, right];
+}
+function boatLoop(water) {
+  const xs = water.cells.map(([cx]) => cx);
+  const zs = water.cells.map(([, cz]) => cz);
+  const minCx = Math.min(...xs);
+  const maxCx = Math.max(...xs);
+  const minCz = Math.min(...zs);
+  const maxCz = Math.max(...zs);
+  const xMin = cellCenter(minCx);
+  const xMax = cellCenter(maxCx);
+  const zMin = cellCenter(minCz);
+  const zMax = cellCenter(maxCz);
+  const xMid = (xMin + xMax) / 2;
+  const zMid = (zMin + zMax) / 2;
+  return [
+    [xMin, zMin],
+    [xMid, zMin],
+    [xMax, zMin],
+    [xMax, zMid],
+    [xMax, zMax],
+    [xMid, zMax],
+    [xMin, zMax],
+    [xMin, zMid]
+  ];
+}
+function makeVehicles(routeKind, count, rng, nextVehicleId, speedRange) {
+  const vehicles = [];
+  const base = rng.range(0, 1);
+  for (let i = 0; i < count; i += 1) {
+    const offset = (base + i / count + rng.range(0, 0.06)) % 1;
+    vehicles.push({
+      id: `v${String(nextVehicleId.value).padStart(3, "0")}`,
+      kind: routeKind,
+      offset,
+      speed: rng.range(speedRange[0], speedRange[1]),
+      color: rng.pick(palette_default.cars)
+    });
+    nextVehicleId.value += 1;
+  }
+  return vehicles;
+}
+function generateTraffic(state, water, roads, districts, rng) {
+  const ring = findRing(roads);
+  if (!ring) throw new Error("plaza ring missing before traffic routes");
+  const loops = carLoops(ring, water.bridge.axis);
+  const routeSpecs = loops.map((points) => ({
+    kind: "car",
+    points,
+    loop: true,
+    vehicleCount: rng.int(2, 3),
+    speedRange: [0.03, 0.06]
+  }));
+  routeSpecs.push({
+    kind: "boat",
+    points: boatLoop(water),
+    loop: true,
+    vehicleCount: rng.int(2, 3),
+    speedRange: [0.012, 0.025]
+  });
+  const nextVehicleId = { value: 0 };
+  const routes = routeSpecs.map((route, index) => ({
+    id: `r${index}`,
+    points: route.points,
+    loop: route.loop,
+    vehicles: makeVehicles(
+      route.kind,
+      route.vehicleCount,
+      rng,
+      nextVehicleId,
+      route.speedRange
+    )
+  }));
+  const traffic = { routes };
+  state.traffic = traffic;
+  return traffic;
+}
+
+// src/generate/index.js
+function assignIds(prefix, items) {
+  items.forEach((item, index) => {
+    item.id = `${prefix}${String(index).padStart(3, "0")}`;
+  });
+}
+function generateCity(seed) {
   const normalizedSeed = seed >>> 0;
+  const state = createGridState(normalizedSeed);
   const rng = createRng(normalizedSeed);
-  const waterCells = makeWaterCells(rng);
-  const bridge = makeBridge(waterCells);
-  const roads = makeRoads(bridge);
-  const houses = placeHouses(rng, waterCells, roads, bridge);
-  const clouds = makeClouds(rng);
+  const water = generateWater(state, rng);
+  const roads = generateRoads(state, water);
+  const districts = generateDistricts(state, water, rng);
+  generateLandmarks(state, water, roads, districts, rng);
+  generateBuildings(state, water, roads, districts, rng);
+  assignIds("b", state.buildings);
+  const props = generateProps(state, water, roads, districts, rng);
+  assignIds("p", props);
+  const traffic = generateTraffic(state, water, roads, districts, rng);
   return {
     version: 1,
     seed: normalizedSeed,
-    tile: {
-      size: TILE_SIZE,
-      depth: TILE_DEPTH,
-      grid: GRID,
-      cell: CELL
-    },
-    water: {
-      kind: "river",
-      cells: waterCells,
-      depth: WATER_DEPTH,
-      bridge
-    },
+    tile: { ...state.tile },
+    water,
     roads,
-    houses,
-    clouds
+    districts,
+    buildings: state.buildings,
+    props,
+    traffic
   };
 }
 
-// src/build/spike.js
-import * as THREE7 from "three";
+// src/build/index.js
+import * as THREE6 from "three";
 
-// src/build/housing.js
+// src/build/tile.js
 import * as THREE2 from "three";
 
 // src/build/geometry.js
@@ -492,381 +1518,10 @@ function flatMaterial() {
   });
 }
 
-// src/build/housing.js
-var EAVES = 0.16;
-function houseFrame(house) {
-  const angle = house.rotation * Math.PI / 180;
-  return {
-    angle,
-    cos: Math.cos(angle),
-    sin: Math.sin(angle)
-  };
-}
-function toWorld(house, frame, x, y, z) {
-  return [
-    house.x + x * frame.cos + z * frame.sin,
-    y,
-    house.z - x * frame.sin + z * frame.cos
-  ];
-}
-function addLocalBox(builder, house, frame, width, height, depth, x, y, z, color) {
-  const geometry = new THREE2.BoxGeometry(width, height, depth);
-  geometry.translate(x, y, z);
-  if (frame.angle) geometry.rotateY(frame.angle);
-  geometry.translate(house.x, 0, house.z);
-  builder.add(geometry, color);
-}
-function addLocalQuad(builder, house, frame, points, color) {
-  builder.addQuad(
-    points.map(([x, y, z]) => toWorld(house, frame, x, y, z)),
-    color
-  );
-}
-function addLocalTriangle(builder, house, frame, points, color) {
-  builder.addTriangle(
-    points.map(([x, y, z]) => toWorld(house, frame, x, y, z)),
-    color
-  );
-}
-function windowColor(houseIndex, floor, slot) {
-  const lit = (houseIndex * 7 + floor * 3 + slot * 5) % 10 < 3;
-  return lit ? palette_default.glow : palette_default.roofs[1];
-}
-function addHouse(builder, house, index) {
-  const frame = houseFrame(house);
-  const halfWidth = house.width / 2;
-  const halfDepth = house.depth / 2;
-  const bodyHeight = house.floors * house.floorHeight;
-  addLocalBox(
-    builder,
-    house,
-    frame,
-    house.width,
-    bodyHeight,
-    house.depth,
-    0,
-    bodyHeight / 2,
-    0,
-    house.wall
-  );
-  const roofHalfWidth = halfWidth + EAVES;
-  const roofHalfDepth = halfDepth + EAVES;
-  const ridgeY = bodyHeight + house.roofHeight;
-  addLocalQuad(
-    builder,
-    house,
-    frame,
-    [
-      [-roofHalfWidth, bodyHeight, roofHalfDepth],
-      [roofHalfWidth, bodyHeight, roofHalfDepth],
-      [roofHalfWidth, ridgeY, 0],
-      [-roofHalfWidth, ridgeY, 0]
-    ],
-    house.roofColor
-  );
-  addLocalQuad(
-    builder,
-    house,
-    frame,
-    [
-      [roofHalfWidth, bodyHeight, -roofHalfDepth],
-      [-roofHalfWidth, bodyHeight, -roofHalfDepth],
-      [-roofHalfWidth, ridgeY, 0],
-      [roofHalfWidth, ridgeY, 0]
-    ],
-    house.roofColor
-  );
-  addLocalTriangle(
-    builder,
-    house,
-    frame,
-    [
-      [halfWidth, bodyHeight, halfDepth],
-      [halfWidth, bodyHeight, -halfDepth],
-      [halfWidth, ridgeY, 0]
-    ],
-    house.wall
-  );
-  addLocalTriangle(
-    builder,
-    house,
-    frame,
-    [
-      [-halfWidth, bodyHeight, -halfDepth],
-      [-halfWidth, bodyHeight, halfDepth],
-      [-halfWidth, ridgeY, 0]
-    ],
-    house.wall
-  );
-  if (house.chimney) {
-    const { x: cx, z: cz, top, width } = house.chimney;
-    const roofSurface = bodyHeight + house.roofHeight * (1 - Math.abs(cz) / roofHalfDepth);
-    const topY = ridgeY + top;
-    const bottomY = roofSurface - 0.25;
-    addLocalBox(
-      builder,
-      house,
-      frame,
-      width,
-      topY - bottomY,
-      width,
-      cx,
-      (topY + bottomY) / 2,
-      cz,
-      palette_default.rock.light
-    );
-  }
-  const frontZ = halfDepth + 0.025;
-  const backZ = -halfDepth - 0.025;
-  const doorWidth = 0.5;
-  const doorHeight = 0.95;
-  addLocalBox(
-    builder,
-    house,
-    frame,
-    doorWidth,
-    doorHeight,
-    0.05,
-    0,
-    doorHeight / 2,
-    frontZ,
-    palette_default.roofs[4]
-  );
-  if (house.style === 3) {
-    addLocalBox(
-      builder,
-      house,
-      frame,
-      0.95,
-      0.06,
-      0.42,
-      0,
-      doorHeight + 0.08,
-      halfDepth + 0.18,
-      palette_default.roofs[0]
-    );
-  }
-  const windowWidth = 0.42;
-  const windowHeight = 0.52;
-  const windowThickness = 0.05;
-  for (let floor = 0; floor < house.floors; floor += 1) {
-    const y = floor * house.floorHeight + house.floorHeight * 0.6;
-    const offsetX = house.width * 0.27;
-    for (let slot = 0; slot < 2; slot += 1) {
-      const x = slot === 0 ? -offsetX : offsetX;
-      const color = windowColor(index, floor, slot);
-      addLocalBox(
-        builder,
-        house,
-        frame,
-        windowWidth,
-        windowHeight,
-        windowThickness,
-        x,
-        y,
-        frontZ,
-        color
-      );
-      addLocalBox(
-        builder,
-        house,
-        frame,
-        windowWidth,
-        windowHeight,
-        windowThickness,
-        x,
-        y,
-        backZ,
-        color
-      );
-    }
-    if (house.style >= 1) {
-      for (let side = -1; side <= 1; side += 2) {
-        addLocalBox(
-          builder,
-          house,
-          frame,
-          windowThickness,
-          windowHeight,
-          windowWidth,
-          side * (halfWidth + 0.025),
-          y,
-          0,
-          windowColor(index, floor, side + 2)
-        );
-      }
-    }
-  }
-}
-function buildHousing(spec) {
-  const builder = new FlatMeshBuilder();
-  spec.houses.forEach((house, index) => addHouse(builder, house, index));
-  const geometry = builder.build();
-  const mesh = new THREE2.Mesh(geometry, flatMaterial());
-  mesh.name = "housing";
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
-// src/build/roads.js
-import * as THREE3 from "three";
-var ROAD_Y = 0.024;
-function roadQuad(builder, road, width, y, color) {
-  const [a, b] = road.points;
-  const horizontal = a[1] === b[1];
-  const half = width / 2;
-  if (horizontal) {
-    const x0 = Math.min(a[0], b[0]);
-    const x1 = Math.max(a[0], b[0]);
-    const z0 = a[1] - half;
-    const z1 = a[1] + half;
-    builder.addQuad(
-      [
-        [x0, y, z0],
-        [x0, y, z1],
-        [x1, y, z1],
-        [x1, y, z0]
-      ],
-      color
-    );
-  } else {
-    const z0 = Math.min(a[1], b[1]);
-    const z1 = Math.max(a[1], b[1]);
-    const x0 = a[0] - half;
-    const x1 = a[0] + half;
-    builder.addQuad(
-      [
-        [x0, y, z0],
-        [x0, y, z1],
-        [x1, y, z1],
-        [x1, y, z0]
-      ],
-      color
-    );
-  }
-}
-function addRoads(builder, roads) {
-  for (const road of roads) {
-    roadQuad(builder, road, road.width + 0.36, 0.012, palette_default.kerb);
-    roadQuad(builder, road, road.width, ROAD_Y, palette_default.road);
-  }
-}
-function addBridge(builder, bridge, mainRoadWidth) {
-  const length = bridge.xMax - bridge.xMin;
-  const centerX = (bridge.xMin + bridge.xMax) / 2;
-  const centerZ = bridge.z;
-  const deckTop = 0.03;
-  const deckThickness = 0.3;
-  const deckY = deckTop - deckThickness / 2;
-  builder.addBox(length, deckThickness, bridge.width, centerX, deckY, centerZ, palette_default.kerb);
-  const halfRoad = mainRoadWidth / 2;
-  builder.addQuad(
-    [
-      [bridge.xMin, deckTop + 8e-3, centerZ - halfRoad],
-      [bridge.xMin, deckTop + 8e-3, centerZ + halfRoad],
-      [bridge.xMax, deckTop + 8e-3, centerZ + halfRoad],
-      [bridge.xMax, deckTop + 8e-3, centerZ - halfRoad]
-    ],
-    palette_default.road
-  );
-  const deckBottom = deckTop - deckThickness;
-  const pierY = (deckBottom - 1.35) / 2;
-  const pierHeight = deckBottom - -1.35;
-  for (const fraction of [0.25, 0.75]) {
-    const x = bridge.xMin + length * fraction;
-    builder.addBox(0.55, pierHeight, bridge.width - 0.5, x, pierY, centerZ, palette_default.rock.dark);
-  }
-  const railZ = bridge.width / 2 - 0.09;
-  const railY = deckTop + 0.26;
-  const postY = deckTop + 0.25;
-  const postHeight = 0.5;
-  const postCount = Math.max(3, Math.round(length / 1.05) + 1);
-  for (let side = -1; side <= 1; side += 2) {
-    const z = centerZ + side * railZ;
-    builder.addBox(length, 0.09, 0.09, centerX, railY + 0.25, z, palette_default.kerb);
-    for (let i = 0; i < postCount; i += 1) {
-      const x = bridge.xMin + length * i / (postCount - 1);
-      builder.addBox(0.1, postHeight, 0.1, x, postY, z, palette_default.kerb);
-    }
-  }
-}
-function buildRoads(spec) {
-  const builder = new FlatMeshBuilder();
-  addRoads(builder, spec.roads);
-  const mainRoad = spec.roads.find((road) => road.kind === "street");
-  addBridge(builder, spec.water.bridge, mainRoad?.width ?? 2.4);
-  const geometry = builder.build();
-  const mesh = new THREE3.Mesh(geometry, flatMaterial());
-  mesh.name = "roads";
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
-// src/build/sky.js
-import * as THREE4 from "three";
-function buildSkyDome() {
-  const geometry = new THREE4.SphereGeometry(240, 32, 16);
-  const material = new THREE4.ShaderMaterial({
-    side: THREE4.BackSide,
-    depthWrite: false,
-    uniforms: {
-      uTop: { value: colorOf(palette_default.sky.golden.top).clone() },
-      uHorizon: { value: colorOf(palette_default.sky.golden.horizon).clone() },
-      uBottom: { value: colorOf(palette_default.sky.day.top).clone() }
-    },
-    vertexShader: `
-      varying vec3 vDirection;
-      void main() {
-        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-        vDirection = worldPosition.xyz - cameraPosition;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uTop;
-      uniform vec3 uHorizon;
-      uniform vec3 uBottom;
-      varying vec3 vDirection;
-
-      void main() {
-        vec3 dir = normalize(vDirection);
-        float h = dir.y;
-        vec3 upper = mix(uHorizon, uTop, smoothstep(0.0, 0.72, h));
-        vec3 color = mix(uBottom, upper, smoothstep(-0.35, 0.0, h));
-        gl_FragColor = vec4(color, 1.0);
-      }
-    `
-  });
-  const mesh = new THREE4.Mesh(geometry, material);
-  mesh.name = "sky";
-  mesh.frustumCulled = false;
-  mesh.renderOrder = -1;
-  return mesh;
-}
-function buildClouds(spec) {
-  const builder = new FlatMeshBuilder();
-  for (const cloud of spec.clouds) {
-    for (const lobe of cloud.lobes) {
-      const geometry2 = new THREE4.IcosahedronGeometry(1, 0);
-      geometry2.scale(lobe.rx, lobe.ry, lobe.rz);
-      geometry2.translate(cloud.x + lobe.x, cloud.y + lobe.y, cloud.z + lobe.z);
-      builder.add(geometry2, palette_default.snow);
-    }
-  }
-  const geometry = builder.build();
-  const mesh = new THREE4.Mesh(geometry, flatMaterial());
-  mesh.name = "clouds";
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
-  return mesh;
-}
-
 // src/build/tile.js
-import * as THREE5 from "three";
 var SIDE_SEGMENTS = 12;
 var HALF2 = 24;
+var DEFAULT_WATER_DEPTH = 0.8;
 var SIDE_LAYERS = [
   { y: 0, half: 24 },
   { y: -0.55, half: 24.12 },
@@ -1087,157 +1742,429 @@ function buildTile(spec) {
     spec.water.cells.map(([cx, cz]) => [`${cx},${cz}`, [cx, cz]])
   );
   addGrassTop(builder, waterSet);
-  addQuayWalls(builder, waterSet, spec.water.depth);
+  addQuayWalls(builder, waterSet, spec.water.depth ?? DEFAULT_WATER_DEPTH);
   addSides(builder);
   addUnderside(builder);
   const geometry = builder.build();
-  const mesh = new THREE5.Mesh(geometry, flatMaterial());
+  const mesh = new THREE2.Mesh(geometry, flatMaterial());
   mesh.name = "tile";
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
 }
+function build(spec, ctx = {}) {
+  const mesh = buildTile(spec);
+  const group = new THREE2.Group();
+  group.name = "tile-kit";
+  group.add(mesh);
+  let disposed = false;
+  return {
+    group,
+    mesh,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      mesh.geometry?.dispose();
+      mesh.material?.dispose();
+      group.remove(mesh);
+    }
+  };
+}
 
 // src/build/water.js
-import * as THREE6 from "three";
+import * as THREE3 from "three";
 var HALF3 = 24;
-function hash012(value) {
-  const x = Math.sin(value * 12.9898 + 78.233) * 43758.5453;
-  return Math.abs(x - Math.floor(x));
-}
-function addWaterTop(builder, cells, depth) {
+var GRID2 = 24;
+var CELL2 = 2;
+var DEFAULT_WATER_DEPTH2 = 0.8;
+var VERTEX_SHADER = `
+  uniform float uTime;
+  attribute float aFoam;
+  varying vec3 vWorld;
+  varying float vFoam;
+
+  void main() {
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    float wave =
+      sin(position.x * 0.72 + position.z * 0.18 + uTime * 1.1) * 0.035 +
+      sin(position.z * 0.94 - position.x * 0.15 - uTime * 0.8) * 0.035;
+    worldPosition.y += wave * (1.0 - aFoam);
+    vWorld = worldPosition.xyz;
+    vFoam = aFoam;
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+var FRAGMENT_SHADER = `
+  uniform float uTime;
+  uniform vec3 uWater;
+  uniform vec3 uDeep;
+  uniform vec3 uSky;
+  uniform vec3 uFoamColor;
+  varying vec3 vWorld;
+  varying float vFoam;
+
+  void main() {
+    float rippleA = sin(vWorld.x * 0.55 + vWorld.z * 0.32 + uTime * 0.95);
+    float rippleB = sin(vWorld.x * 0.24 - vWorld.z * 0.68 - uTime * 0.7 + 1.7);
+    float wave = clamp(rippleA * 0.5 + rippleB * 0.5, -1.0, 1.0) * 0.5 + 0.5;
+    float band = floor(wave * 3.0) / 3.0;
+    vec3 waterColor = mix(uDeep, uWater, 0.3 + band * 0.7);
+    waterColor = mix(waterColor, uSky, 0.12 + 0.1 * band);
+    vec3 color = mix(waterColor, uFoamColor, step(0.5, vFoam));
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+function buildWaterGeometry(cells, depth) {
   const waterSet = new Set(cells.map(([cx, cz]) => `${cx},${cz}`));
-  const isLand = (nx, nz) => nx >= 0 && nx < 24 && nz >= 0 && nz < 24 && !waterSet.has(`${nx},${nz}`);
+  const isLand = (nx, nz) => nx >= 0 && nx < GRID2 && nz >= 0 && nz < GRID2 && !waterSet.has(`${nx},${nz}`);
+  const positions = [];
+  const foam = [];
+  const addVertex = (x, y2, z, isFoam) => {
+    positions.push(x, y2, z);
+    foam.push(isFoam ? 1 : 0);
+  };
+  const addTriangle = (a, b, c, isFoam) => {
+    addVertex(a[0], a[1], a[2], isFoam);
+    addVertex(b[0], b[1], b[2], isFoam);
+    addVertex(c[0], c[1], c[2], isFoam);
+  };
+  const addQuad = (a, b, c, d, isFoam) => {
+    addTriangle(a, b, c, isFoam);
+    addTriangle(a, c, d, isFoam);
+  };
   const y = -depth;
   for (const [cx, cz] of cells) {
-    const x0 = -HALF3 + cx * 2;
-    const z0 = -HALF3 + cz * 2;
-    const x1 = x0 + 2;
-    const z1 = z0 + 2;
-    const colorA = hash012(cx * 4.7 + cz * 9.1) < 0.28 ? palette_default.water.deep : palette_default.water.surface;
-    const colorB = hash012(cx * 2.3 + cz * 6.5 + 3.7) < 0.22 ? palette_default.water.deep : palette_default.water.surface;
-    builder.addTriangle(
-      [
-        [x0, y, z0],
-        [x0, y, z1],
-        [x1, y, z1]
-      ],
-      colorA
+    const x0 = -HALF3 + cx * CELL2;
+    const z0 = -HALF3 + cz * CELL2;
+    const x1 = x0 + CELL2;
+    const z1 = z0 + CELL2;
+    addTriangle(
+      [x0, y, z0],
+      [x0, y, z1],
+      [x1, y, z1],
+      false
     );
-    builder.addTriangle(
-      [
-        [x0, y, z0],
-        [x1, y, z1],
-        [x1, y, z0]
-      ],
-      colorB
+    addTriangle(
+      [x0, y, z0],
+      [x1, y, z1],
+      [x1, y, z0],
+      false
     );
     const foamY = y + 8e-3;
-    const foam = 0.11;
+    const foamWidth = 0.16;
     if (isLand(cx - 1, cz)) {
-      builder.addQuad(
-        [
-          [x0, foamY, z0],
-          [x0, foamY, z1],
-          [x0 + foam, foamY, z1],
-          [x0 + foam, foamY, z0]
-        ],
-        palette_default.water.foam
+      addQuad(
+        [x0, foamY, z0],
+        [x0, foamY, z1],
+        [x0 + foamWidth, foamY, z1],
+        [x0 + foamWidth, foamY, z0],
+        true
       );
     }
     if (isLand(cx + 1, cz)) {
-      builder.addQuad(
-        [
-          [x1 - foam, foamY, z0],
-          [x1 - foam, foamY, z1],
-          [x1, foamY, z1],
-          [x1, foamY, z0]
-        ],
-        palette_default.water.foam
+      addQuad(
+        [x1 - foamWidth, foamY, z0],
+        [x1 - foamWidth, foamY, z1],
+        [x1, foamY, z1],
+        [x1, foamY, z0],
+        true
       );
     }
     if (isLand(cx, cz - 1)) {
-      builder.addQuad(
-        [
-          [x0, foamY, z0],
-          [x0, foamY, z0 + foam],
-          [x1, foamY, z0 + foam],
-          [x1, foamY, z0]
-        ],
-        palette_default.water.foam
+      addQuad(
+        [x0, foamY, z0],
+        [x0, foamY, z0 + foamWidth],
+        [x1, foamY, z0 + foamWidth],
+        [x1, foamY, z0],
+        true
       );
     }
     if (isLand(cx, cz + 1)) {
-      builder.addQuad(
-        [
-          [x0, foamY, z1 - foam],
-          [x0, foamY, z1],
-          [x1, foamY, z1],
-          [x1, foamY, z1 - foam]
-        ],
-        palette_default.water.foam
+      addQuad(
+        [x0, foamY, z1 - foamWidth],
+        [x0, foamY, z1],
+        [x1, foamY, z1],
+        [x1, foamY, z1 - foamWidth],
+        true
       );
     }
   }
+  const geometry = new THREE3.BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new THREE3.Float32BufferAttribute(positions, 3)
+  );
+  geometry.setAttribute("aFoam", new THREE3.Float32BufferAttribute(foam, 1));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
 }
 function buildWater(spec) {
-  const builder = new FlatMeshBuilder();
-  addWaterTop(builder, spec.water.cells, spec.water.depth);
-  const geometry = builder.build();
-  const mesh = new THREE6.Mesh(geometry, flatMaterial());
+  const depth = spec.water.depth ?? DEFAULT_WATER_DEPTH2;
+  const geometry = buildWaterGeometry(spec.water.cells, depth);
+  const material = new THREE3.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uWater: { value: colorOf(palette_default.water.surface).clone() },
+      uDeep: { value: colorOf(palette_default.water.deep).clone() },
+      uSky: { value: colorOf(palette_default.sky.day.top).clone() },
+      uFoamColor: { value: colorOf(palette_default.water.foam).clone() }
+    },
+    vertexShader: VERTEX_SHADER,
+    fragmentShader: FRAGMENT_SHADER,
+    side: THREE3.FrontSide
+  });
+  const mesh = new THREE3.Mesh(geometry, material);
   mesh.name = "water";
   mesh.castShadow = false;
-  mesh.receiveShadow = true;
+  mesh.receiveShadow = false;
   return mesh;
 }
-
-// src/build/spike.js
-function buildSpikeCity(spec) {
-  const root = new THREE7.Group();
-  root.name = `tinycity-${spec.seed}`;
-  const kits = {
-    tile: buildTile(spec),
-    water: buildWater(spec),
-    roads: buildRoads(spec),
-    housing: buildHousing(spec),
-    sky: buildSkyDome(),
-    clouds: buildClouds(spec)
+function build2(spec, ctx = {}) {
+  const mesh = buildWater(spec);
+  const group = new THREE3.Group();
+  group.name = "water-kit";
+  group.add(mesh);
+  let disposed = false;
+  return {
+    group,
+    mesh,
+    update(dt) {
+      if (disposed || !Number.isFinite(dt)) return;
+      mesh.material.uniforms.uTime.value += dt;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      mesh.geometry?.dispose();
+      mesh.material?.dispose();
+      group.remove(mesh);
+    }
   };
-  root.add(kits.tile, kits.water, kits.roads, kits.housing, kits.sky, kits.clouds);
+}
+
+// src/build/sky.js
+import * as THREE4 from "three";
+function buildSkyDome() {
+  const geometry = new THREE4.SphereGeometry(240, 32, 16);
+  const material = new THREE4.ShaderMaterial({
+    side: THREE4.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uTop: { value: colorOf(palette_default.sky.golden.top).clone() },
+      uHorizon: { value: colorOf(palette_default.sky.golden.horizon).clone() },
+      uBottom: { value: colorOf(palette_default.sky.day.top).clone() }
+    },
+    vertexShader: `
+      varying vec3 vDirection;
+      void main() {
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vDirection = worldPosition.xyz - cameraPosition;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uTop;
+      uniform vec3 uHorizon;
+      uniform vec3 uBottom;
+      varying vec3 vDirection;
+
+      void main() {
+        vec3 dir = normalize(vDirection);
+        float h = dir.y;
+        vec3 upper = mix(uHorizon, uTop, smoothstep(0.0, 0.72, h));
+        vec3 color = mix(uBottom, upper, smoothstep(-0.35, 0.0, h));
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `
+  });
+  const mesh = new THREE4.Mesh(geometry, material);
+  mesh.name = "sky";
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1;
+  return mesh;
+}
+function build3(spec, ctx = {}) {
+  const mesh = buildSkyDome();
+  const group = new THREE4.Group();
+  group.name = "sky-kit";
+  group.add(mesh);
+  let disposed = false;
+  return {
+    group,
+    mesh,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      mesh.geometry?.dispose();
+      mesh.material?.dispose();
+      group.remove(mesh);
+    }
+  };
+}
+
+// src/build/clouds.js
+import * as THREE5 from "three";
+var CLOUD_BLOBS = 40;
+var CLUSTER_COUNT = 10;
+function cloudMatrices(seed) {
+  const rng = createRng((seed >>> 0 ^ 2654435769) >>> 0);
+  const clusters = [];
+  for (let i = 0; i < CLUSTER_COUNT; i += 1) {
+    const below = i < 6;
+    const angle = i / CLUSTER_COUNT * Math.PI * 2 + rng.range(-0.25, 0.25);
+    const radius = below ? rng.range(12, 34) : rng.range(38, 58);
+    const y = below ? rng.range(-20, -12) : rng.range(-5, 6);
+    clusters.push({
+      angle,
+      radius,
+      y,
+      scale: below ? rng.range(1.8, 3) : rng.range(2.2, 3.8)
+    });
+  }
+  const dummy = new THREE5.Object3D();
+  const matrices = [];
+  for (let i = 0; i < CLOUD_BLOBS; i += 1) {
+    const cluster = clusters[i % CLUSTER_COUNT];
+    const scale = cluster.scale * rng.range(0.7, 1.25);
+    dummy.position.set(
+      Math.cos(cluster.angle) * cluster.radius + rng.range(-1.3, 1.3) * cluster.scale,
+      cluster.y + rng.range(-0.35, 0.35) * cluster.scale,
+      Math.sin(cluster.angle) * cluster.radius + rng.range(-1.3, 1.3) * cluster.scale
+    );
+    dummy.rotation.set(
+      rng.range(0, Math.PI),
+      rng.range(0, Math.PI),
+      rng.range(0, Math.PI)
+    );
+    dummy.scale.set(
+      scale * rng.range(0.9, 1.4),
+      scale * rng.range(0.45, 0.8),
+      scale * rng.range(0.9, 1.3)
+    );
+    dummy.updateMatrix();
+    matrices.push(dummy.matrix.clone());
+  }
+  return matrices;
+}
+function buildClouds(spec) {
+  const geometry = new THREE5.IcosahedronGeometry(1, 0);
+  const material = new THREE5.MeshLambertMaterial({
+    color: palette_default.snow,
+    flatShading: true
+  });
+  const mesh = new THREE5.InstancedMesh(geometry, material, CLOUD_BLOBS);
+  const matrices = cloudMatrices(spec.seed ?? 0);
+  for (let i = 0; i < matrices.length; i += 1) {
+    mesh.setMatrixAt(i, matrices[i]);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.name = "clouds";
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  mesh.userData.blobCount = CLOUD_BLOBS;
+  return mesh;
+}
+function build4(spec, ctx = {}) {
+  const mesh = buildClouds(spec);
+  const group = new THREE5.Group();
+  group.name = "clouds-kit";
+  group.add(mesh);
+  let disposed = false;
+  return {
+    group,
+    mesh,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      mesh.geometry?.dispose();
+      mesh.material?.dispose();
+      group.remove(mesh);
+    }
+  };
+}
+
+// src/build/index.js
+function buildCity(spec, ctx = {}) {
+  const root = new THREE6.Group();
+  const state = {
+    time: 0,
+    weather: "clear",
+    quality: ctx.quality ?? "med"
+  };
+  let kits = null;
+  let disposed = false;
+  function disposeKits() {
+    if (!kits) return;
+    for (const kit of Object.values(kits)) kit.dispose?.();
+    for (const kit of Object.values(kits)) root.remove(kit.group);
+    kits = null;
+  }
+  function mount(nextSpec) {
+    const context = {
+      ...ctx,
+      palette: ctx.palette ?? palette_default,
+      quality: state.quality
+    };
+    kits = {
+      tile: build(nextSpec, context),
+      water: build2(nextSpec, context),
+      sky: build3(nextSpec, context),
+      clouds: build4(nextSpec, context)
+    };
+    root.name = `tinycity-${nextSpec.seed}`;
+    root.add(kits.tile.group, kits.water.group, kits.sky.group, kits.clouds.group);
+  }
+  mount(spec);
   return {
     root,
-    kits,
+    get kits() {
+      return kits;
+    },
+    update(dt, env) {
+      if (disposed) return;
+      kits?.water?.update?.(dt, env);
+    },
+    setTime(time) {
+      state.time = time;
+    },
+    setWeather(weather, instant) {
+      state.weather = weather;
+    },
+    setQuality(quality) {
+      state.quality = quality;
+    },
+    rebuild(nextSpec) {
+      if (disposed) throw new Error("cannot rebuild a disposed city");
+      disposeKits();
+      mount(nextSpec);
+    },
     dispose() {
-      root.traverse((object) => {
-        if (!object.isMesh) return;
-        object.geometry?.dispose();
-        if (Array.isArray(object.material)) {
-          for (const material of object.material) material.dispose();
-        } else {
-          object.material?.dispose();
-        }
-      });
+      if (disposed) return;
+      disposed = true;
+      disposeKits();
       if (root.parent) root.parent.remove(root);
     }
   };
 }
 
 // src/env/post.js
-import * as THREE8 from "three";
+import * as THREE7 from "three";
 function createTiltShiftPipeline(renderer2) {
-  const target = new THREE8.WebGLRenderTarget(1, 1, {
-    type: THREE8.HalfFloatType,
-    minFilter: THREE8.LinearFilter,
-    magFilter: THREE8.LinearFilter,
+  const target = new THREE7.WebGLRenderTarget(1, 1, {
+    type: THREE7.HalfFloatType,
+    minFilter: THREE7.LinearFilter,
+    magFilter: THREE7.LinearFilter,
     depthBuffer: true,
     stencilBuffer: false
   });
-  const postScene = new THREE8.Scene();
-  const postCamera = new THREE8.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const material = new THREE8.ShaderMaterial({
+  const postScene = new THREE7.Scene();
+  const postCamera = new THREE7.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const material = new THREE7.ShaderMaterial({
     uniforms: {
       tDiffuse: { value: target.texture },
-      uResolution: { value: new THREE8.Vector2(1, 1) },
+      uResolution: { value: new THREE7.Vector2(1, 1) },
       uFocus: { value: 0.5 },
       uBand: { value: 0.18 },
       uStrength: { value: 0.01 }
@@ -1284,7 +2211,7 @@ function createTiltShiftPipeline(renderer2) {
       }
     `
   });
-  const quad = new THREE8.Mesh(new THREE8.PlaneGeometry(2, 2), material);
+  const quad = new THREE7.Mesh(new THREE7.PlaneGeometry(2, 2), material);
   quad.frustumCulled = false;
   postScene.add(quad);
   return {
@@ -1312,27 +2239,27 @@ function createTiltShiftPipeline(renderer2) {
 
 // src/main.js
 var app = document.getElementById("app");
-var renderer = new THREE9.WebGLRenderer({
+var renderer = new THREE8.WebGLRenderer({
   antialias: true,
   powerPreference: "high-performance"
 });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.outputColorSpace = THREE9.SRGBColorSpace;
-renderer.toneMapping = THREE9.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE8.SRGBColorSpace;
+renderer.toneMapping = THREE8.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE9.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE8.PCFSoftShadowMap;
 renderer.info.autoReset = false;
 renderer.domElement.setAttribute("aria-label", "TINYCITY miniature city");
 app.replaceChildren(renderer.domElement);
-var scene = new THREE9.Scene();
-scene.background = new THREE9.Color(palette_default.sky.day.top);
-var camera = new THREE9.PerspectiveCamera(35, 1, 0.1, 600);
+var scene = new THREE8.Scene();
+scene.background = new THREE8.Color(palette_default.sky.day.top);
+var camera = new THREE8.PerspectiveCamera(35, 1, 0.1, 600);
 camera.position.set(43, 40, 53);
 camera.lookAt(0, 0, 0);
-var hemi = new THREE9.HemisphereLight(palette_default.sky.day.top, palette_default.sand, 1.2);
+var hemi = new THREE8.HemisphereLight(palette_default.sky.day.top, palette_default.sand, 1.2);
 scene.add(hemi);
-var sun = new THREE9.DirectionalLight(palette_default.glow, 3.1);
+var sun = new THREE8.DirectionalLight(palette_default.glow, 3.1);
 sun.position.set(-44, 46, 30);
 sun.target.position.set(0, 0, 0);
 sun.castShadow = true;
@@ -1348,7 +2275,7 @@ sun.shadow.normalBias = 0.04;
 scene.add(sun);
 scene.add(sun.target);
 var post = createTiltShiftPipeline(renderer);
-var drawingSize = new THREE9.Vector2();
+var drawingSize = new THREE8.Vector2();
 var scenario = {
   seed: 42,
   timeOfDay: 17,
@@ -1366,7 +2293,9 @@ var metrics = {
   triangles: 0,
   geometries: 0,
   textures: 0,
-  houses: 0
+  buildings: 0,
+  waterCells: 0,
+  cloudBlobs: 0
 };
 window.__TINYCITY_METRICS__ = metrics;
 var city = null;
@@ -1382,11 +2311,11 @@ function resize() {
 }
 function rebuild(seed) {
   const generateStart = performance.now();
-  const spec = generateSpike(seed);
+  const spec = generateCity(seed);
   const generateMs = performance.now() - generateStart;
   if (city) city.dispose();
   const buildStart = performance.now();
-  city = buildSpikeCity(spec);
+  city = buildCity(spec, { palette: palette_default, quality: "med" });
   scene.add(city.root);
   const buildMs = performance.now() - buildStart;
   scenario.seed = spec.seed;
@@ -1394,7 +2323,9 @@ function rebuild(seed) {
   metrics.generateMs = generateMs;
   metrics.buildMs = buildMs;
   metrics.totalBuildMs = generateMs + buildMs;
-  metrics.houses = spec.houses.length;
+  metrics.buildings = spec.buildings.length;
+  metrics.waterCells = spec.water.cells.length;
+  metrics.cloudBlobs = city.kits.clouds.mesh.count;
 }
 function render() {
   renderer.info.reset();
@@ -1448,7 +2379,11 @@ resize();
 rebuild(42);
 render();
 window.__TINYCITY_READY__ = true;
-function animate() {
+var previousTime = performance.now();
+function animate(now) {
+  const delta = Math.min(0.05, Math.max(0, (now - previousTime) / 1e3));
+  previousTime = now;
+  if (city) city.update(delta, scenario);
   render();
   requestAnimationFrame(animate);
 }

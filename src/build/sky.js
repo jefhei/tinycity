@@ -1,7 +1,7 @@
-/** Sky-dome gradient and merged low-poly cloud puffs. */
+/** Sky-dome gradient backdrop. */
 import * as THREE from 'three';
 import palette from '../data/palette.js';
-import { FlatMeshBuilder, colorOf, flatMaterial } from './geometry.js';
+import { colorOf } from './geometry.js';
 
 export function buildSkyDome() {
   const geometry = new THREE.SphereGeometry(240, 32, 16);
@@ -43,20 +43,21 @@ export function buildSkyDome() {
   return mesh;
 }
 
-export function buildClouds(spec) {
-  const builder = new FlatMeshBuilder();
-  for (const cloud of spec.clouds) {
-    for (const lobe of cloud.lobes) {
-      const geometry = new THREE.IcosahedronGeometry(1, 0);
-      geometry.scale(lobe.rx, lobe.ry, lobe.rz);
-      geometry.translate(cloud.x + lobe.x, cloud.y + lobe.y, cloud.z + lobe.z);
-      builder.add(geometry, palette.snow);
-    }
-  }
-  const geometry = builder.build();
-  const mesh = new THREE.Mesh(geometry, flatMaterial());
-  mesh.name = 'clouds';
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
-  return mesh;
+export function build(spec, ctx = {}) {
+  const mesh = buildSkyDome();
+  const group = new THREE.Group();
+  group.name = 'sky-kit';
+  group.add(mesh);
+  let disposed = false;
+  return {
+    group,
+    mesh,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      mesh.geometry?.dispose();
+      mesh.material?.dispose();
+      group.remove(mesh);
+    },
+  };
 }

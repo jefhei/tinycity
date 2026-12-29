@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { buildHousing } from './housing.js';
 import { buildRoads } from './roads.js';
-import { buildSkyDome, buildClouds } from './sky.js';
+import { buildSkyDome } from './sky.js';
+import { buildClouds } from './clouds.js';
 import { buildTile } from './tile.js';
 import { buildWater } from './water.js';
 

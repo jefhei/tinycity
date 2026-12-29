@@ -1,102 +1,183 @@
-/** River surface and foam edges filling the tile's water cells. */
+/** Water plane with a stylised low-poly ripple shader, sky tint and foam edge. */
 import * as THREE from 'three';
 import palette from '../data/palette.js';
-import { FlatMeshBuilder, flatMaterial } from './geometry.js';
+import { colorOf } from './geometry.js';
 
 const HALF = 24;
+const GRID = 24;
+const CELL = 2;
+const DEFAULT_WATER_DEPTH = 0.8;
 
-function hash01(value) {
-  const x = Math.sin(value * 12.9898 + 78.233) * 43758.5453;
-  return Math.abs(x - Math.floor(x));
-}
+const VERTEX_SHADER = `
+  uniform float uTime;
+  attribute float aFoam;
+  varying vec3 vWorld;
+  varying float vFoam;
 
-function addWaterTop(builder, cells, depth) {
+  void main() {
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    float wave =
+      sin(position.x * 0.72 + position.z * 0.18 + uTime * 1.1) * 0.035 +
+      sin(position.z * 0.94 - position.x * 0.15 - uTime * 0.8) * 0.035;
+    worldPosition.y += wave * (1.0 - aFoam);
+    vWorld = worldPosition.xyz;
+    vFoam = aFoam;
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const FRAGMENT_SHADER = `
+  uniform float uTime;
+  uniform vec3 uWater;
+  uniform vec3 uDeep;
+  uniform vec3 uSky;
+  uniform vec3 uFoamColor;
+  varying vec3 vWorld;
+  varying float vFoam;
+
+  void main() {
+    float rippleA = sin(vWorld.x * 0.55 + vWorld.z * 0.32 + uTime * 0.95);
+    float rippleB = sin(vWorld.x * 0.24 - vWorld.z * 0.68 - uTime * 0.7 + 1.7);
+    float wave = clamp(rippleA * 0.5 + rippleB * 0.5, -1.0, 1.0) * 0.5 + 0.5;
+    float band = floor(wave * 3.0) / 3.0;
+    vec3 waterColor = mix(uDeep, uWater, 0.3 + band * 0.7);
+    waterColor = mix(waterColor, uSky, 0.12 + 0.1 * band);
+    vec3 color = mix(waterColor, uFoamColor, step(0.5, vFoam));
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
+function buildWaterGeometry(cells, depth) {
   const waterSet = new Set(cells.map(([cx, cz]) => `${cx},${cz}`));
   const isLand = (nx, nz) =>
-    nx >= 0 && nx < 24 && nz >= 0 && nz < 24 && !waterSet.has(`${nx},${nz}`);
+    nx >= 0 && nx < GRID && nz >= 0 && nz < GRID && !waterSet.has(`${nx},${nz}`);
+  const positions = [];
+  const foam = [];
+  const addVertex = (x, y, z, isFoam) => {
+    positions.push(x, y, z);
+    foam.push(isFoam ? 1 : 0);
+  };
+  const addTriangle = (a, b, c, isFoam) => {
+    addVertex(a[0], a[1], a[2], isFoam);
+    addVertex(b[0], b[1], b[2], isFoam);
+    addVertex(c[0], c[1], c[2], isFoam);
+  };
+  const addQuad = (a, b, c, d, isFoam) => {
+    addTriangle(a, b, c, isFoam);
+    addTriangle(a, c, d, isFoam);
+  };
+
   const y = -depth;
   for (const [cx, cz] of cells) {
-    const x0 = -HALF + cx * 2;
-    const z0 = -HALF + cz * 2;
-    const x1 = x0 + 2;
-    const z1 = z0 + 2;
-    const colorA =
-      hash01(cx * 4.7 + cz * 9.1) < 0.28 ? palette.water.deep : palette.water.surface;
-    const colorB =
-      hash01(cx * 2.3 + cz * 6.5 + 3.7) < 0.22 ? palette.water.deep : palette.water.surface;
-    builder.addTriangle(
-      [
-        [x0, y, z0],
-        [x0, y, z1],
-        [x1, y, z1],
-      ],
-      colorA,
+    const x0 = -HALF + cx * CELL;
+    const z0 = -HALF + cz * CELL;
+    const x1 = x0 + CELL;
+    const z1 = z0 + CELL;
+    addTriangle(
+      [x0, y, z0],
+      [x0, y, z1],
+      [x1, y, z1],
+      false,
     );
-    builder.addTriangle(
-      [
-        [x0, y, z0],
-        [x1, y, z1],
-        [x1, y, z0],
-      ],
-      colorB,
+    addTriangle(
+      [x0, y, z0],
+      [x1, y, z1],
+      [x1, y, z0],
+      false,
     );
 
     const foamY = y + 0.008;
-    const foam = 0.11;
+    const foamWidth = 0.16;
     if (isLand(cx - 1, cz)) {
-      builder.addQuad(
-        [
-          [x0, foamY, z0],
-          [x0, foamY, z1],
-          [x0 + foam, foamY, z1],
-          [x0 + foam, foamY, z0],
-        ],
-        palette.water.foam,
+      addQuad(
+        [x0, foamY, z0],
+        [x0, foamY, z1],
+        [x0 + foamWidth, foamY, z1],
+        [x0 + foamWidth, foamY, z0],
+        true,
       );
     }
     if (isLand(cx + 1, cz)) {
-      builder.addQuad(
-        [
-          [x1 - foam, foamY, z0],
-          [x1 - foam, foamY, z1],
-          [x1, foamY, z1],
-          [x1, foamY, z0],
-        ],
-        palette.water.foam,
+      addQuad(
+        [x1 - foamWidth, foamY, z0],
+        [x1 - foamWidth, foamY, z1],
+        [x1, foamY, z1],
+        [x1, foamY, z0],
+        true,
       );
     }
     if (isLand(cx, cz - 1)) {
-      builder.addQuad(
-        [
-          [x0, foamY, z0],
-          [x0, foamY, z0 + foam],
-          [x1, foamY, z0 + foam],
-          [x1, foamY, z0],
-        ],
-        palette.water.foam,
+      addQuad(
+        [x0, foamY, z0],
+        [x0, foamY, z0 + foamWidth],
+        [x1, foamY, z0 + foamWidth],
+        [x1, foamY, z0],
+        true,
       );
     }
     if (isLand(cx, cz + 1)) {
-      builder.addQuad(
-        [
-          [x0, foamY, z1 - foam],
-          [x0, foamY, z1],
-          [x1, foamY, z1],
-          [x1, foamY, z1 - foam],
-        ],
-        palette.water.foam,
+      addQuad(
+        [x0, foamY, z1 - foamWidth],
+        [x0, foamY, z1],
+        [x1, foamY, z1],
+        [x1, foamY, z1 - foamWidth],
+        true,
       );
     }
   }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(positions, 3),
+  );
+  geometry.setAttribute('aFoam', new THREE.Float32BufferAttribute(foam, 1));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
 }
 
 export function buildWater(spec) {
-  const builder = new FlatMeshBuilder();
-  addWaterTop(builder, spec.water.cells, spec.water.depth);
-  const geometry = builder.build();
-  const mesh = new THREE.Mesh(geometry, flatMaterial());
+  const depth = spec.water.depth ?? DEFAULT_WATER_DEPTH;
+  const geometry = buildWaterGeometry(spec.water.cells, depth);
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uWater: { value: colorOf(palette.water.surface).clone() },
+      uDeep: { value: colorOf(palette.water.deep).clone() },
+      uSky: { value: colorOf(palette.sky.day.top).clone() },
+      uFoamColor: { value: colorOf(palette.water.foam).clone() },
+    },
+    vertexShader: VERTEX_SHADER,
+    fragmentShader: FRAGMENT_SHADER,
+    side: THREE.FrontSide,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'water';
   mesh.castShadow = false;
-  mesh.receiveShadow = true;
+  mesh.receiveShadow = false;
   return mesh;
+}
+
+export function build(spec, ctx = {}) {
+  const mesh = buildWater(spec);
+  const group = new THREE.Group();
+  group.name = 'water-kit';
+  group.add(mesh);
+  let disposed = false;
+  return {
+    group,
+    mesh,
+    update(dt) {
+      if (disposed || !Number.isFinite(dt)) return;
+      mesh.material.uniforms.uTime.value += dt;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      mesh.geometry?.dispose();
+      mesh.material?.dispose();
+      group.remove(mesh);
+    },
+  };
 }

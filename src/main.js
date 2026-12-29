@@ -1,9 +1,8 @@
-// TINYCITY — M0-T2 spike: one seeded seed-42 city, flat-shaded low-poly
-// geometry, a tile-fitted sun shadow, sky/clouds and a tilt-shift post pass.
+// TINYCITY — M1-T4 terrain, water and sky backdrop from the CitySpec.
 import * as THREE from 'three';
 import palette from './data/palette.js';
-import { generateSpike } from './generate/spike.js';
-import { buildSpikeCity } from './build/spike.js';
+import { generateCity } from './generate/index.js';
+import { buildCity } from './build/index.js';
 import { createTiltShiftPipeline } from './env/post.js';
 
 const app = document.getElementById('app');
@@ -68,7 +67,9 @@ const metrics = {
   triangles: 0,
   geometries: 0,
   textures: 0,
-  houses: 0,
+  buildings: 0,
+  waterCells: 0,
+  cloudBlobs: 0,
 };
 window.__TINYCITY_METRICS__ = metrics;
 
@@ -87,13 +88,13 @@ function resize() {
 
 function rebuild(seed) {
   const generateStart = performance.now();
-  const spec = generateSpike(seed);
+  const spec = generateCity(seed);
   const generateMs = performance.now() - generateStart;
 
   if (city) city.dispose();
 
   const buildStart = performance.now();
-  city = buildSpikeCity(spec);
+  city = buildCity(spec, { palette, quality: 'med' });
   scene.add(city.root);
   const buildMs = performance.now() - buildStart;
 
@@ -102,7 +103,9 @@ function rebuild(seed) {
   metrics.generateMs = generateMs;
   metrics.buildMs = buildMs;
   metrics.totalBuildMs = generateMs + buildMs;
-  metrics.houses = spec.houses.length;
+  metrics.buildings = spec.buildings.length;
+  metrics.waterCells = spec.water.cells.length;
+  metrics.cloudBlobs = city.kits.clouds.mesh.count;
 }
 
 function render() {
@@ -163,7 +166,11 @@ rebuild(42);
 render();
 window.__TINYCITY_READY__ = true;
 
-function animate() {
+let previousTime = performance.now();
+function animate(now) {
+  const delta = Math.min(0.05, Math.max(0, (now - previousTime) / 1000));
+  previousTime = now;
+  if (city) city.update(delta, scenario);
   render();
   requestAnimationFrame(animate);
 }

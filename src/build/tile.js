@@ -5,6 +5,7 @@ import { FlatMeshBuilder, flatMaterial } from './geometry.js';
 
 const SIDE_SEGMENTS = 12;
 const HALF = 24;
+const DEFAULT_WATER_DEPTH = 0.8;
 
 const SIDE_LAYERS = [
   { y: 0, half: 24 },
@@ -236,7 +237,7 @@ export function buildTile(spec) {
     spec.water.cells.map(([cx, cz]) => [`${cx},${cz}`, [cx, cz]]),
   );
   addGrassTop(builder, waterSet);
-  addQuayWalls(builder, waterSet, spec.water.depth);
+  addQuayWalls(builder, waterSet, spec.water.depth ?? DEFAULT_WATER_DEPTH);
   addSides(builder);
   addUnderside(builder);
   const geometry = builder.build();
@@ -245,4 +246,23 @@ export function buildTile(spec) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
+}
+
+export function build(spec, ctx = {}) {
+  const mesh = buildTile(spec);
+  const group = new THREE.Group();
+  group.name = 'tile-kit';
+  group.add(mesh);
+  let disposed = false;
+  return {
+    group,
+    mesh,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      mesh.geometry?.dispose();
+      mesh.material?.dispose();
+      group.remove(mesh);
+    },
+  };
 }
