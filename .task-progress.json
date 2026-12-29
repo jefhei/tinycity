@@ -82,12 +82,14 @@
         {
           "id": "M1-T3",
           "desc": "Generation invariants + fixtures: validator implementing every §7.1 rule, swept over seeds 1..100 and canonical seeds; connectivity (plaza, bridge, modern, harbour, park all reached), no overlapping AABBs, everything inside the tile with margin, nothing on water but bridge/boats/quay; pin CitySpec SHA-256 for canonical seeds in `tests/fixtures/cityspec-hashes.json`; canonical cities pairwise different (PRD §8)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M1-T2"
           ],
-          "commit": null,
+          "commit": "b7e7569",
+          "tests": "35 node:test tests green (adds full validator sweep, pinned hashes, pairwise-different canonical check and negative validator teeth)",
+          "verification": "Gate green: npm test && npm run build && npm run check:html; validateCitySpec passes every canonical seed and SWEEP 1..100; canonical CitySpec SHA-256 hashes pinned in tests/fixtures/cityspec-hashes.json; canonical specs pairwise different; road lanes now reach modern/park/harbour",
           "est": "0.5d"
         },
         {
