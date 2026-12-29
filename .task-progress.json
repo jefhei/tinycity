@@ -95,12 +95,14 @@
         {
           "id": "M1-T4",
           "desc": "Terrain, water & backdrop builders: tile slab with faceted rock-strata sides / grass top / underside, low-poly surface, sky gradient dome, ~40 instanced low-poly cloud blobs below and around, water plane (stylised low-poly ripple shader, sky tint, foam edge), quay/embankment geometry where water meets land (PRD F3, F4)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M1-T2"
           ],
-          "commit": null,
+          "commit": "aab71a3",
+          "tests": "35 node:test tests green (generator/hash/validator suite); headless runtime gate green on seed 42 and canonical walk 4/4",
+          "verification": "Gate green: npm test && npm run build && npm run check:html && npm run check:html -- --seeds canonical; tile/water/backdrop build ~12.9 ms seed 42 and ~9.7 ms seed 1337 (<=500 ms), 6 draw calls, ~5.6k triangles, 40 cloud blobs, 0 console/shader errors; docs/m1-terrain.md records timings and seed-42/1337 shots",
           "est": "0.5d"
         }
       ]
