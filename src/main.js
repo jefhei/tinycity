@@ -1,58 +1,170 @@
-// TINYCITY — M0-T1 placeholder. The seeded generator, renderer and HUD arrive
-// in later tasks; this placeholder only proves the module graph and the gate.
+// TINYCITY — M0-T2 spike: one seeded seed-42 city, flat-shaded low-poly
+// geometry, a tile-fitted sun shadow, sky/clouds and a tilt-shift post pass.
 import * as THREE from 'three';
+import palette from './data/palette.js';
+import { generateSpike } from './generate/spike.js';
+import { buildSpikeCity } from './build/spike.js';
+import { createTiltShiftPipeline } from './env/post.js';
 
 const app = document.getElementById('app');
-if (app) {
-  const status = document.createElement('p');
-  status.textContent = `TINYCITY — scaffold ready (three r${THREE.REVISION})`;
-  app.append(status);
-}
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.info.autoReset = false;
+renderer.domElement.setAttribute('aria-label', 'TINYCITY miniature city');
+app.replaceChildren(renderer.domElement);
 
-// Minimal state echo consumed by scripts/check-headless.mjs's scenario walk.
-// M0-T1 has no city to apply the scenario to yet.
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(palette.sky.day.top);
+
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 600);
+camera.position.set(43, 40, 53);
+camera.lookAt(0, 0, 0);
+
+const hemi = new THREE.HemisphereLight(palette.sky.day.top, palette.sand, 1.2);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight(palette.glow, 3.1);
+sun.position.set(-44, 46, 30);
+sun.target.position.set(0, 0, 0);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.left = -40;
+sun.shadow.camera.right = 40;
+sun.shadow.camera.top = 40;
+sun.shadow.camera.bottom = -40;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 160;
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.04;
+scene.add(sun);
+scene.add(sun.target);
+
+const post = createTiltShiftPipeline(renderer);
+const drawingSize = new THREE.Vector2();
+
 const scenario = {
   seed: 42,
   timeOfDay: 17,
   weather: 'clear',
   view: 'diorama',
 };
-
 const WEATHERS = new Set(['clear', 'rain', 'snow']);
 const VIEWS = new Set(['diorama', 'street', 'aerial', 'harbour', 'modern']);
 
-function applyScenario(patch = {}) {
+const metrics = {
+  seed: scenario.seed,
+  generateMs: 0,
+  buildMs: 0,
+  totalBuildMs: 0,
+  drawCalls: 0,
+  triangles: 0,
+  geometries: 0,
+  textures: 0,
+  houses: 0,
+};
+window.__TINYCITY_METRICS__ = metrics;
+
+let city = null;
+
+function resize() {
+  const width = Math.max(1, app.clientWidth || window.innerWidth);
+  const height = Math.max(1, app.clientHeight || window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.getDrawingBufferSize(drawingSize);
+  post.setSize(drawingSize.x, drawingSize.y);
+}
+
+function rebuild(seed) {
+  const generateStart = performance.now();
+  const spec = generateSpike(seed);
+  const generateMs = performance.now() - generateStart;
+
+  if (city) city.dispose();
+
+  const buildStart = performance.now();
+  city = buildSpikeCity(spec);
+  scene.add(city.root);
+  const buildMs = performance.now() - buildStart;
+
+  scenario.seed = spec.seed;
+  metrics.seed = spec.seed;
+  metrics.generateMs = generateMs;
+  metrics.buildMs = buildMs;
+  metrics.totalBuildMs = generateMs + buildMs;
+  metrics.houses = spec.houses.length;
+}
+
+function render() {
+  renderer.info.reset();
+  post.render(scene, camera);
+  metrics.drawCalls = renderer.info.render.calls;
+  metrics.triangles = renderer.info.render.triangles;
+  metrics.geometries = renderer.info.memory.geometries;
+  metrics.textures = renderer.info.memory.textures;
+}
+
+function validatePatch(patch) {
   if ('seed' in patch) {
     const seed = Number(patch.seed);
     if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
       throw new RangeError(`invalid seed: ${patch.seed}`);
     }
-    scenario.seed = seed;
+    patch.seed = seed;
   }
   if ('timeOfDay' in patch) {
     const timeOfDay = Number(patch.timeOfDay);
     if (!Number.isFinite(timeOfDay) || timeOfDay < 0 || timeOfDay > 24) {
       throw new RangeError(`invalid timeOfDay: ${patch.timeOfDay}`);
     }
-    scenario.timeOfDay = timeOfDay;
+    patch.timeOfDay = timeOfDay;
   }
-  if ('weather' in patch) {
-    if (!WEATHERS.has(patch.weather)) {
-      throw new RangeError(`invalid weather: ${patch.weather}`);
-    }
-    scenario.weather = patch.weather;
+  if ('weather' in patch && !WEATHERS.has(patch.weather)) {
+    throw new RangeError(`invalid weather: ${patch.weather}`);
   }
-  if ('view' in patch) {
-    if (!VIEWS.has(patch.view)) {
-      throw new RangeError(`invalid view: ${patch.view}`);
-    }
-    scenario.view = patch.view;
+  if ('view' in patch && !VIEWS.has(patch.view)) {
+    throw new RangeError(`invalid view: ${patch.view}`);
   }
+  return patch;
+}
+
+function applyScenario(rawPatch = {}) {
+  const patch = validatePatch({ ...rawPatch });
+  if ('seed' in patch && patch.seed !== scenario.seed) {
+    rebuild(patch.seed);
+    render();
+  }
+  if ('timeOfDay' in patch) scenario.timeOfDay = patch.timeOfDay;
+  if ('weather' in patch) scenario.weather = patch.weather;
+  if ('view' in patch) scenario.view = patch.view;
   return { ...scenario };
 }
 
 window.__TINYCITY_TEST__ = {
   applyScenario,
   getState: () => ({ ...scenario }),
+  getMetrics: () => ({ ...metrics }),
 };
+
+window.addEventListener('resize', resize);
+
+resize();
+rebuild(42);
+render();
 window.__TINYCITY_READY__ = true;
+
+function animate() {
+  render();
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
