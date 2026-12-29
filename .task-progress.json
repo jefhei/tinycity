@@ -38,12 +38,14 @@
         {
           "id": "M0-T3",
           "desc": "Canonical fixtures: `src/core/rng.js`, `src/data/palette.js` (the PRD §4 palette), `src/generate/index.js` emitting a minimal CitySpec (§7.1: `seed`, `tile`, `water`, `roads`, `districts`), `CANONICAL_SEEDS = [42, 1337, 2026, 9001]` / `SWEEP = 1..100`; validator test scaffold (determinism, water on an edge, tile bounds)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M0-T1"
           ],
-          "commit": null,
+          "commit": "a008902",
+          "tests": "21 node:test tests green (adds canonical seed/sweep, minimal CitySpec determinism, water-edge and tile-bounds scaffold tests)",
+          "verification": "Gate green: npm test && npm run build && npm run check:html; canonical seeds and SWEEP 1..100 deterministic, water edge and tile bounds validated; headless spike page remains clean",
           "est": "0.25d"
         }
       ]
