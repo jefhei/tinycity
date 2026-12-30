@@ -126,12 +126,14 @@
         {
           "id": "M2-T2",
           "desc": "Old-town house kit (`src/build/housing.js`): gabled/hip low-poly houses with dormers, chimneys, doors, shuttered windows and some awnings, 1-3 storeys from spec, saturated plaster/roof palette from `palette.js`, merged to <= 3 geometries; all window quads merged into one mesh with a per-window `lit` attribute (§7.2) (PRD F6, F10)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M2-T1"
           ],
-          "commit": null,
+          "commit": "a41495d",
+          "tests": "35 node:test tests green (generator/hash/validator suite); runtime gate green on seed 42 and all-canonical 4/4",
+          "verification": "Gate green: npm test && npm run build && npm run check:html && npm run check:html -- --seeds all-canonical; housing kit emits 2 merged geometries (body + one window mesh), 356/324 windowQuads/litWindows on seed 42, 89.8-91.7% lit flags across canonical, 11 draw calls, ~29k triangles, 0 console/shader errors; docs/m2-housing.md records shots and metrics",
           "est": "1.0d"
         },
         {
