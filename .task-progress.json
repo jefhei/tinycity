@@ -113,12 +113,14 @@
         {
           "id": "M2-T1",
           "desc": "Road & bridge builder (`src/build/roads.js`): road ribbons with kerbs along the spec polylines, plaza paving, bridge deck + piers + railings with the road continuing across it (PRD F5)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M1-T4"
           ],
-          "commit": null,
+          "commit": "13a5c43",
+          "tests": "35 node:test tests green (generator/hash/validator suite); runtime gate green on seed 42 and all-canonical 4/4",
+          "verification": "Gate green: npm test && npm run build && npm run check:html && npm run check:html -- --seeds all-canonical; one merged roads mesh with kerb ribbons, checkered plaza paving and bridge deck/piers/railings in both axes; 8 draw calls, 6306-6398 triangles, seed-42 build 14 ms, 0 console/shader errors; docs/m2-roads.md records shots and metrics",
           "est": "0.5d"
         },
         {
