@@ -4,6 +4,7 @@ import palette from '../data/palette.js';
 import { build as buildTile } from './tile.js';
 import { build as buildWater } from './water.js';
 import { build as buildRoads } from './roads.js';
+import { build as buildHousing } from './housing.js';
 import { build as buildSky } from './sky.js';
 import { build as buildClouds } from './clouds.js';
 
@@ -34,6 +35,7 @@ export function buildCity(spec, ctx = {}) {
       tile: buildTile(nextSpec, context),
       water: buildWater(nextSpec, context),
       roads: buildRoads(nextSpec, context),
+      housing: buildHousing(nextSpec, context),
       sky: buildSky(nextSpec, context),
       clouds: buildClouds(nextSpec, context),
     };
@@ -42,6 +44,7 @@ export function buildCity(spec, ctx = {}) {
       kits.tile.group,
       kits.water.group,
       kits.roads.group,
+      kits.housing.group,
       kits.sky.group,
       kits.clouds.group,
     );

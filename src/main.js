@@ -70,6 +70,9 @@ const metrics = {
   buildings: 0,
   waterCells: 0,
   cloudBlobs: 0,
+  windowQuads: 0,
+  litWindows: 0,
+  windowMeshes: 0,
 };
 window.__TINYCITY_METRICS__ = metrics;
 
@@ -106,6 +109,9 @@ function rebuild(seed) {
   metrics.buildings = spec.buildings.length;
   metrics.waterCells = spec.water.cells.length;
   metrics.cloudBlobs = city.kits.clouds.mesh.count;
+  metrics.windowQuads = city.kits.housing?.stats?.windowQuads ?? 0;
+  metrics.litWindows = city.kits.housing?.stats?.litWindows ?? 0;
+  metrics.windowMeshes = city.kits.housing?.stats?.windowMeshes ?? 0;
 }
 
 function render() {

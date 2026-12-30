@@ -39,7 +39,7 @@ canvas {
   <main id="app" aria-label="TINYCITY viewport"></main>
   <script type="module">
 // src/main.js
-import * as THREE9 from "three";
+import * as THREE10 from "three";
 
 // src/data/palette.js
 var palette = {
@@ -515,6 +515,8 @@ function generateDistricts(state, water, rng) {
 }
 
 // src/generate/buildings.js
+var OLD_TOWN_FLOOR_HEIGHT = 1.4;
+var OLD_TOWN_ROOF_HEIGHT = 1.8;
 var HOUSE_TARGET = 32;
 var TILE_MARGIN = 1;
 function footprintBox(building) {
@@ -1428,7 +1430,7 @@ function generateCity(seed) {
 }
 
 // src/build/index.js
-import * as THREE7 from "three";
+import * as THREE8 from "three";
 
 // src/build/tile.js
 import * as THREE2 from "three";
@@ -2213,12 +2215,735 @@ function build3(spec, ctx = {}) {
   };
 }
 
-// src/build/sky.js
+// src/build/housing.js
 import * as THREE5 from "three";
+var EAVES = 0.08;
+var HIP_ROOF_HEIGHT = 1.6;
+var WINDOW_WIDTH = 0.4;
+var WINDOW_HEIGHT = 0.56;
+var DOOR_WIDTH = 0.5;
+var DOOR_HEIGHT = 0.95;
+var LIT_PROBABILITY = 0.9;
+var WINDOW_VERTEX_SHADER = `
+  attribute float lit;
+  varying float vLit;
+
+  void main() {
+    vLit = lit;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+var WINDOW_FRAGMENT_SHADER = `
+  uniform float uNight;
+  uniform vec3 uGlass;
+  uniform vec3 uGlow;
+  varying float vLit;
+
+  void main() {
+    float night = clamp(uNight, 0.0, 1.0);
+    vec3 color = mix(uGlass, uGlow, clamp(vLit, 0.0, 1.0) * night);
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+var WindowBuilder = class {
+  constructor() {
+    this.positions = [];
+    this.lit = [];
+    this.quads = 0;
+    this.litCount = 0;
+  }
+  addQuad(points, isLit) {
+    const [a, b, c, d] = points;
+    this.positions.push(...a, ...b, ...c, ...a, ...c, ...d);
+    const flag = isLit ? 1 : 0;
+    for (let i = 0; i < 6; i += 1) this.lit.push(flag);
+    this.quads += 1;
+    if (flag) this.litCount += 1;
+  }
+  build() {
+    const geometry = new THREE5.BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new THREE5.Float32BufferAttribute(this.positions, 3)
+    );
+    geometry.setAttribute("lit", new THREE5.Float32BufferAttribute(this.lit, 1));
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+};
+function makeFrame(building) {
+  const angle = building.rotation * Math.PI / 180;
+  return {
+    angle,
+    cos: Math.cos(angle),
+    sin: Math.sin(angle)
+  };
+}
+function toWorld(building, frame, x, y, z) {
+  return [
+    building.x + x * frame.cos + z * frame.sin,
+    y,
+    building.z - x * frame.sin + z * frame.cos
+  ];
+}
+function addLocalBox(builder, building, frame, width, height, depth, x, y, z, color, rotationX = 0) {
+  const geometry = new THREE5.BoxGeometry(width, height, depth);
+  if (rotationX) geometry.rotateX(rotationX);
+  geometry.translate(x, y, z);
+  if (frame.angle) geometry.rotateY(frame.angle);
+  geometry.translate(building.x, 0, building.z);
+  builder.add(geometry, color);
+}
+function addLocalQuad(builder, building, frame, points, color) {
+  builder.addQuad(
+    points.map(([x, y, z]) => toWorld(building, frame, x, y, z)),
+    color
+  );
+}
+function addLocalTriangle(builder, building, frame, points, color) {
+  builder.addTriangle(
+    points.map(([x, y, z]) => toWorld(building, frame, x, y, z)),
+    color
+  );
+}
+function collectHouses(spec) {
+  if (Array.isArray(spec.buildings)) {
+    return spec.buildings.filter(
+      (building) => building && (building.kind === "house" || building.kind === "townhouse")
+    );
+  }
+  if (Array.isArray(spec.houses)) {
+    return spec.houses.map((house) => ({
+      id: house.id,
+      kind: "house",
+      x: house.x,
+      z: house.z,
+      rotation: house.rotation,
+      floors: house.floors,
+      footprint: [house.width, house.depth],
+      roof: house.roof ?? "gable",
+      palette: { wall: house.wall, roof: house.roofColor }
+    }));
+  }
+  return [];
+}
+function roofProfile(building) {
+  const [width, depth] = building.footprint;
+  const bodyHeight = building.floors * OLD_TOWN_FLOOR_HEIGHT;
+  const roofHeight = building.roof === "hip" ? HIP_ROOF_HEIGHT : OLD_TOWN_ROOF_HEIGHT;
+  const halfW = width / 2;
+  const halfD = depth / 2;
+  const eaveHalfW = halfW + EAVES;
+  const eaveHalfD = halfD + EAVES;
+  const ridgeHalf = building.roof === "hip" ? Math.max(0, eaveHalfW - eaveHalfD) : eaveHalfW;
+  return {
+    bodyHeight,
+    roofHeight,
+    halfW,
+    halfD,
+    eaveHalfW,
+    eaveHalfD,
+    ridgeHalf,
+    ridgeY: bodyHeight + roofHeight,
+    roofYAt(z) {
+      return bodyHeight + roofHeight * Math.max(0, 1 - Math.abs(z) / eaveHalfD);
+    }
+  };
+}
+function addRoof(builder, building, frame, profile) {
+  const roofColor = building.palette.roof;
+  const {
+    bodyHeight,
+    eaveHalfW,
+    eaveHalfD,
+    ridgeHalf,
+    ridgeY
+  } = profile;
+  const hip = building.roof === "hip";
+  if (hip) {
+    if (ridgeHalf > 0.01) {
+      addLocalQuad(
+        builder,
+        building,
+        frame,
+        [
+          [-eaveHalfW, bodyHeight, eaveHalfD],
+          [eaveHalfW, bodyHeight, eaveHalfD],
+          [ridgeHalf, ridgeY, 0],
+          [-ridgeHalf, ridgeY, 0]
+        ],
+        roofColor
+      );
+      addLocalQuad(
+        builder,
+        building,
+        frame,
+        [
+          [eaveHalfW, bodyHeight, -eaveHalfD],
+          [-eaveHalfW, bodyHeight, -eaveHalfD],
+          [-ridgeHalf, ridgeY, 0],
+          [ridgeHalf, ridgeY, 0]
+        ],
+        roofColor
+      );
+    } else {
+      addLocalTriangle(
+        builder,
+        building,
+        frame,
+        [
+          [-eaveHalfW, bodyHeight, eaveHalfD],
+          [eaveHalfW, bodyHeight, eaveHalfD],
+          [0, ridgeY, 0]
+        ],
+        roofColor
+      );
+      addLocalTriangle(
+        builder,
+        building,
+        frame,
+        [
+          [eaveHalfW, bodyHeight, -eaveHalfD],
+          [-eaveHalfW, bodyHeight, -eaveHalfD],
+          [0, ridgeY, 0]
+        ],
+        roofColor
+      );
+    }
+    addLocalTriangle(
+      builder,
+      building,
+      frame,
+      [
+        [eaveHalfW, bodyHeight, eaveHalfD],
+        [eaveHalfW, bodyHeight, -eaveHalfD],
+        [ridgeHalf, ridgeY, 0]
+      ],
+      roofColor
+    );
+    addLocalTriangle(
+      builder,
+      building,
+      frame,
+      [
+        [-eaveHalfW, bodyHeight, -eaveHalfD],
+        [-eaveHalfW, bodyHeight, eaveHalfD],
+        [-ridgeHalf, ridgeY, 0]
+      ],
+      roofColor
+    );
+  } else {
+    addLocalQuad(
+      builder,
+      building,
+      frame,
+      [
+        [-eaveHalfW, bodyHeight, eaveHalfD],
+        [eaveHalfW, bodyHeight, eaveHalfD],
+        [eaveHalfW, ridgeY, 0],
+        [-eaveHalfW, ridgeY, 0]
+      ],
+      roofColor
+    );
+    addLocalQuad(
+      builder,
+      building,
+      frame,
+      [
+        [eaveHalfW, bodyHeight, -eaveHalfD],
+        [-eaveHalfW, bodyHeight, -eaveHalfD],
+        [-eaveHalfW, ridgeY, 0],
+        [eaveHalfW, ridgeY, 0]
+      ],
+      roofColor
+    );
+    addLocalTriangle(
+      builder,
+      building,
+      frame,
+      [
+        [profile.halfW, bodyHeight, eaveHalfD],
+        [profile.halfW, bodyHeight, -eaveHalfD],
+        [profile.halfW, ridgeY, 0]
+      ],
+      building.palette.wall
+    );
+    addLocalTriangle(
+      builder,
+      building,
+      frame,
+      [
+        [-profile.halfW, bodyHeight, -eaveHalfD],
+        [-profile.halfW, bodyHeight, eaveHalfD],
+        [-profile.halfW, ridgeY, 0]
+      ],
+      building.palette.wall
+    );
+  }
+  const ridgeLength = hip ? ridgeHalf * 2 : eaveHalfW * 2;
+  if (ridgeLength > 0.05) {
+    addLocalBox(
+      builder,
+      building,
+      frame,
+      ridgeLength + 0.08,
+      0.06,
+      0.12,
+      0,
+      ridgeY + 0.02,
+      0,
+      palette_default.roofs[4]
+    );
+  }
+}
+function addFacadeWindow(bodyBuilder, windowBuilder, building, frame, options) {
+  const { face, offset, bottom, lit, shutterColor } = options;
+  const width = options.width ?? WINDOW_WIDTH;
+  const height = options.height ?? WINDOW_HEIGHT;
+  const halfW = building.footprint[0] / 2;
+  const halfD = building.footprint[1] / 2;
+  const wHalf = width / 2;
+  const y0 = bottom;
+  const y1 = bottom + height;
+  const shutterWidth = Math.min(0.12, width * 0.28);
+  const shutterGap = 0.015;
+  const shutterHeight = height + 0.04;
+  const shutterY = (y0 + y1) / 2;
+  let points;
+  if (face === "front") {
+    const z = halfD + 0.022;
+    points = [
+      [offset - wHalf, y0, z],
+      [offset + wHalf, y0, z],
+      [offset + wHalf, y1, z],
+      [offset - wHalf, y1, z]
+    ];
+    for (const side of [-1, 1]) {
+      const x = offset + side * (wHalf + shutterGap + shutterWidth / 2);
+      addLocalBox(
+        bodyBuilder,
+        building,
+        frame,
+        shutterWidth,
+        shutterHeight,
+        0.04,
+        x,
+        shutterY,
+        halfD + 0.012,
+        shutterColor
+      );
+    }
+  } else if (face === "back") {
+    const z = -halfD - 0.022;
+    points = [
+      [offset + wHalf, y0, z],
+      [offset - wHalf, y0, z],
+      [offset - wHalf, y1, z],
+      [offset + wHalf, y1, z]
+    ];
+    for (const side of [-1, 1]) {
+      const x = offset + side * (wHalf + shutterGap + shutterWidth / 2);
+      addLocalBox(
+        bodyBuilder,
+        building,
+        frame,
+        shutterWidth,
+        shutterHeight,
+        0.04,
+        x,
+        shutterY,
+        -halfD - 0.012,
+        shutterColor
+      );
+    }
+  } else if (face === "right") {
+    const x = halfW + 0.022;
+    points = [
+      [x, y0, offset + wHalf],
+      [x, y0, offset - wHalf],
+      [x, y1, offset - wHalf],
+      [x, y1, offset + wHalf]
+    ];
+    for (const side of [-1, 1]) {
+      const z = offset + side * (wHalf + shutterGap + shutterWidth / 2);
+      addLocalBox(
+        bodyBuilder,
+        building,
+        frame,
+        0.04,
+        shutterHeight,
+        shutterWidth,
+        halfW + 0.012,
+        shutterY,
+        z,
+        shutterColor
+      );
+    }
+  } else {
+    const x = -halfW - 0.022;
+    points = [
+      [x, y0, offset - wHalf],
+      [x, y0, offset + wHalf],
+      [x, y1, offset + wHalf],
+      [x, y1, offset - wHalf]
+    ];
+    for (const side of [-1, 1]) {
+      const z = offset + side * (wHalf + shutterGap + shutterWidth / 2);
+      addLocalBox(
+        bodyBuilder,
+        building,
+        frame,
+        0.04,
+        shutterHeight,
+        shutterWidth,
+        -halfW - 0.012,
+        shutterY,
+        z,
+        shutterColor
+      );
+    }
+  }
+  windowBuilder.addQuad(
+    points.map(([x, y, z]) => toWorld(building, frame, x, y, z)),
+    lit
+  );
+}
+function addDormer(bodyBuilder, windowBuilder, building, frame, profile, rng) {
+  const roofColor = building.palette.roof;
+  const wall = building.palette.wall;
+  const dormerWidth = 0.52;
+  const dormerDepth = 0.42;
+  const dormerHeight = 0.58;
+  const centerZ = profile.eaveHalfD * 0.56;
+  const frontZ = centerZ + dormerDepth / 2;
+  const bottom = profile.roofYAt(frontZ) - 0.04;
+  const top = bottom + dormerHeight;
+  const x = building.roof === "hip" ? 0 : (rng.chance(0.5) ? -1 : 1) * profile.halfW * 0.28;
+  addLocalBox(
+    bodyBuilder,
+    building,
+    frame,
+    dormerWidth,
+    dormerHeight,
+    dormerDepth,
+    x,
+    (bottom + top) / 2,
+    centerZ,
+    wall
+  );
+  const eaveW = dormerWidth / 2 + 0.06;
+  const eaveD = dormerDepth / 2 + 0.06;
+  const ridgeY = top + 0.26;
+  addLocalQuad(
+    bodyBuilder,
+    building,
+    frame,
+    [
+      [x - eaveW, top, centerZ + eaveD],
+      [x + eaveW, top, centerZ + eaveD],
+      [x + eaveW, ridgeY, centerZ],
+      [x - eaveW, ridgeY, centerZ]
+    ],
+    roofColor
+  );
+  addLocalQuad(
+    bodyBuilder,
+    building,
+    frame,
+    [
+      [x + eaveW, top, centerZ - eaveD],
+      [x - eaveW, top, centerZ - eaveD],
+      [x - eaveW, ridgeY, centerZ],
+      [x + eaveW, ridgeY, centerZ]
+    ],
+    roofColor
+  );
+  addLocalTriangle(
+    bodyBuilder,
+    building,
+    frame,
+    [
+      [x + dormerWidth / 2, top, centerZ + eaveD],
+      [x + dormerWidth / 2, top, centerZ - eaveD],
+      [x + dormerWidth / 2, ridgeY, centerZ]
+    ],
+    wall
+  );
+  addLocalTriangle(
+    bodyBuilder,
+    building,
+    frame,
+    [
+      [x - dormerWidth / 2, top, centerZ - eaveD],
+      [x - dormerWidth / 2, top, centerZ + eaveD],
+      [x - dormerWidth / 2, ridgeY, centerZ]
+    ],
+    wall
+  );
+  const windowWidth = 0.3;
+  const windowHeight = 0.36;
+  const windowBottomY = bottom + 0.14;
+  const front = frontZ + 0.022;
+  const lit = rng.chance(LIT_PROBABILITY);
+  windowBuilder.addQuad(
+    [
+      toWorld(building, frame, x - windowWidth / 2, windowBottomY, front),
+      toWorld(building, frame, x + windowWidth / 2, windowBottomY, front),
+      toWorld(
+        building,
+        frame,
+        x + windowWidth / 2,
+        windowBottomY + windowHeight,
+        front
+      ),
+      toWorld(
+        building,
+        frame,
+        x - windowWidth / 2,
+        windowBottomY + windowHeight,
+        front
+      )
+    ],
+    lit
+  );
+}
+function addHouse(bodyBuilder, windowBuilder, building, index, spec) {
+  const frame = makeFrame(building);
+  const [width, depth] = building.footprint;
+  const halfW = width / 2;
+  const halfD = depth / 2;
+  const profile = roofProfile(building);
+  const bodyHeight = profile.bodyHeight;
+  const rng = createRng(
+    ((spec.seed ?? 0) >>> 0 ^ Math.imul(index + 1, 2654435769)) >>> 0
+  );
+  const wall = building.palette.wall;
+  const roofColor = building.palette.roof;
+  const trimColor = palette_default.roofs[4];
+  const windowBottom = (floor) => floor * OLD_TOWN_FLOOR_HEIGHT + 0.46;
+  const nextLit = () => rng.chance(LIT_PROBABILITY);
+  const hasSideWindows = rng.chance(0.55);
+  addLocalBox(
+    bodyBuilder,
+    building,
+    frame,
+    width,
+    bodyHeight,
+    depth,
+    0,
+    bodyHeight / 2,
+    0,
+    wall
+  );
+  addLocalBox(
+    bodyBuilder,
+    building,
+    frame,
+    width + 0.06,
+    0.18,
+    depth + 0.06,
+    0,
+    0.09,
+    0,
+    palette_default.rock.light
+  );
+  addLocalBox(
+    bodyBuilder,
+    building,
+    frame,
+    DOOR_WIDTH,
+    DOOR_HEIGHT,
+    0.06,
+    0,
+    DOOR_HEIGHT / 2,
+    halfD + 0.03,
+    trimColor
+  );
+  addLocalBox(
+    bodyBuilder,
+    building,
+    frame,
+    0.72,
+    0.1,
+    0.28,
+    0,
+    0.05,
+    halfD + 0.16,
+    palette_default.kerb
+  );
+  if (rng.chance(0.35)) {
+    addLocalBox(
+      bodyBuilder,
+      building,
+      frame,
+      0.92,
+      0.06,
+      0.34,
+      0,
+      DOOR_HEIGHT + 0.18,
+      halfD + 0.17,
+      roofColor,
+      0.22
+    );
+  }
+  const frontWindowX = halfW * 0.64;
+  const backWindowX = halfW * 0.58;
+  for (let floor = 0; floor < building.floors; floor += 1) {
+    const bottom = windowBottom(floor);
+    for (const x of [-frontWindowX, frontWindowX]) {
+      addFacadeWindow(bodyBuilder, windowBuilder, building, frame, {
+        face: "front",
+        offset: x,
+        bottom,
+        lit: nextLit(),
+        shutterColor: roofColor
+      });
+    }
+    for (const x of [-backWindowX, backWindowX]) {
+      addFacadeWindow(bodyBuilder, windowBuilder, building, frame, {
+        face: "back",
+        offset: x,
+        bottom,
+        lit: nextLit(),
+        shutterColor: roofColor
+      });
+    }
+    if (hasSideWindows) {
+      addFacadeWindow(bodyBuilder, windowBuilder, building, frame, {
+        face: "right",
+        offset: 0,
+        bottom,
+        lit: nextLit(),
+        shutterColor: roofColor
+      });
+      addFacadeWindow(bodyBuilder, windowBuilder, building, frame, {
+        face: "left",
+        offset: 0,
+        bottom,
+        lit: nextLit(),
+        shutterColor: roofColor
+      });
+    }
+  }
+  addRoof(bodyBuilder, building, frame, profile);
+  if (building.roof === "gable" || profile.ridgeHalf >= 0.12) {
+    addDormer(
+      bodyBuilder,
+      windowBuilder,
+      building,
+      frame,
+      profile,
+      rng
+    );
+  }
+  const chimneyX = building.roof === "hip" ? profile.ridgeHalf >= 0.05 ? rng.range(-0.6, 0.6) * profile.ridgeHalf : 0 : (rng.chance(0.5) ? -1 : 1) * halfW * 0.28;
+  const chimneyZ = rng.range(-0.12, 0.12) * profile.eaveHalfD;
+  const chimneyBottom = profile.roofYAt(chimneyZ) - 0.25;
+  const chimneyTop = profile.ridgeY + rng.range(0.15, 0.38);
+  const chimneyWidth = rng.range(0.3, 0.4);
+  addLocalBox(
+    bodyBuilder,
+    building,
+    frame,
+    chimneyWidth,
+    chimneyTop - chimneyBottom,
+    chimneyWidth,
+    chimneyX,
+    (chimneyTop + chimneyBottom) / 2,
+    chimneyZ,
+    palette_default.rock.light
+  );
+  addLocalBox(
+    bodyBuilder,
+    building,
+    frame,
+    chimneyWidth + 0.1,
+    0.08,
+    chimneyWidth + 0.1,
+    chimneyX,
+    chimneyTop + 0.04,
+    chimneyZ,
+    trimColor
+  );
+}
+function build4(spec, ctx = {}) {
+  const group = new THREE5.Group();
+  group.name = "housing-kit";
+  const houses = collectHouses(spec);
+  if (!houses.length) {
+    return {
+      group,
+      windows: null,
+      windowMaterial: null,
+      stats: {
+        houses: 0,
+        geometries: 0,
+        windowMeshes: 0,
+        windowQuads: 0,
+        litWindows: 0
+      },
+      dispose() {
+      }
+    };
+  }
+  const bodyBuilder = new FlatMeshBuilder();
+  const windowBuilder = new WindowBuilder();
+  houses.forEach((building, index) => {
+    addHouse(bodyBuilder, windowBuilder, building, index, spec);
+  });
+  const bodyGeometry = bodyBuilder.build();
+  const bodyMesh = new THREE5.Mesh(bodyGeometry, flatMaterial());
+  bodyMesh.name = "housing-body";
+  bodyMesh.castShadow = true;
+  bodyMesh.receiveShadow = true;
+  const windowGeometry = windowBuilder.build();
+  const windowMaterial = new THREE5.ShaderMaterial({
+    uniforms: {
+      uNight: { value: 0 },
+      uGlass: { value: colorOf(palette_default.modern.glass).clone() },
+      uGlow: { value: colorOf(palette_default.glow).clone() }
+    },
+    vertexShader: WINDOW_VERTEX_SHADER,
+    fragmentShader: WINDOW_FRAGMENT_SHADER,
+    side: THREE5.FrontSide
+  });
+  const windowMesh = new THREE5.Mesh(windowGeometry, windowMaterial);
+  windowMesh.name = "housing-windows";
+  windowMesh.castShadow = false;
+  windowMesh.receiveShadow = false;
+  group.add(bodyMesh, windowMesh);
+  const stats = {
+    houses: houses.length,
+    geometries: 2,
+    windowMeshes: 1,
+    windowQuads: windowBuilder.quads,
+    litWindows: windowBuilder.litCount
+  };
+  let disposed = false;
+  return {
+    group,
+    windows: windowMesh,
+    windowMaterial,
+    stats,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      bodyMesh.geometry?.dispose();
+      bodyMesh.material?.dispose();
+      windowMesh.geometry?.dispose();
+      windowMesh.material?.dispose();
+      group.remove(bodyMesh, windowMesh);
+    }
+  };
+}
+
+// src/build/sky.js
+import * as THREE6 from "three";
 function buildSkyDome() {
-  const geometry = new THREE5.SphereGeometry(240, 32, 16);
-  const material = new THREE5.ShaderMaterial({
-    side: THREE5.BackSide,
+  const geometry = new THREE6.SphereGeometry(240, 32, 16);
+  const material = new THREE6.ShaderMaterial({
+    side: THREE6.BackSide,
     depthWrite: false,
     uniforms: {
       uTop: { value: colorOf(palette_default.sky.golden.top).clone() },
@@ -2248,15 +2973,15 @@ function buildSkyDome() {
       }
     `
   });
-  const mesh = new THREE5.Mesh(geometry, material);
+  const mesh = new THREE6.Mesh(geometry, material);
   mesh.name = "sky";
   mesh.frustumCulled = false;
   mesh.renderOrder = -1;
   return mesh;
 }
-function build4(spec, ctx = {}) {
+function build5(spec, ctx = {}) {
   const mesh = buildSkyDome();
-  const group = new THREE5.Group();
+  const group = new THREE6.Group();
   group.name = "sky-kit";
   group.add(mesh);
   let disposed = false;
@@ -2274,7 +2999,7 @@ function build4(spec, ctx = {}) {
 }
 
 // src/build/clouds.js
-import * as THREE6 from "three";
+import * as THREE7 from "three";
 var CLOUD_BLOBS = 40;
 var CLUSTER_COUNT = 10;
 function cloudMatrices(seed) {
@@ -2292,7 +3017,7 @@ function cloudMatrices(seed) {
       scale: below ? rng.range(1.8, 3) : rng.range(2.2, 3.8)
     });
   }
-  const dummy = new THREE6.Object3D();
+  const dummy = new THREE7.Object3D();
   const matrices = [];
   for (let i = 0; i < CLOUD_BLOBS; i += 1) {
     const cluster = clusters[i % CLUSTER_COUNT];
@@ -2318,12 +3043,12 @@ function cloudMatrices(seed) {
   return matrices;
 }
 function buildClouds(spec) {
-  const geometry = new THREE6.IcosahedronGeometry(1, 0);
-  const material = new THREE6.MeshLambertMaterial({
+  const geometry = new THREE7.IcosahedronGeometry(1, 0);
+  const material = new THREE7.MeshLambertMaterial({
     color: palette_default.snow,
     flatShading: true
   });
-  const mesh = new THREE6.InstancedMesh(geometry, material, CLOUD_BLOBS);
+  const mesh = new THREE7.InstancedMesh(geometry, material, CLOUD_BLOBS);
   const matrices = cloudMatrices(spec.seed ?? 0);
   for (let i = 0; i < matrices.length; i += 1) {
     mesh.setMatrixAt(i, matrices[i]);
@@ -2336,9 +3061,9 @@ function buildClouds(spec) {
   mesh.userData.blobCount = CLOUD_BLOBS;
   return mesh;
 }
-function build5(spec, ctx = {}) {
+function build6(spec, ctx = {}) {
   const mesh = buildClouds(spec);
-  const group = new THREE6.Group();
+  const group = new THREE7.Group();
   group.name = "clouds-kit";
   group.add(mesh);
   let disposed = false;
@@ -2357,7 +3082,7 @@ function build5(spec, ctx = {}) {
 
 // src/build/index.js
 function buildCity(spec, ctx = {}) {
-  const root = new THREE7.Group();
+  const root = new THREE8.Group();
   const state = {
     time: 0,
     weather: "clear",
@@ -2381,14 +3106,16 @@ function buildCity(spec, ctx = {}) {
       tile: build(nextSpec, context),
       water: build2(nextSpec, context),
       roads: build3(nextSpec, context),
-      sky: build4(nextSpec, context),
-      clouds: build5(nextSpec, context)
+      housing: build4(nextSpec, context),
+      sky: build5(nextSpec, context),
+      clouds: build6(nextSpec, context)
     };
     root.name = `tinycity-${nextSpec.seed}`;
     root.add(
       kits.tile.group,
       kits.water.group,
       kits.roads.group,
+      kits.housing.group,
       kits.sky.group,
       kits.clouds.group
     );
@@ -2427,21 +3154,21 @@ function buildCity(spec, ctx = {}) {
 }
 
 // src/env/post.js
-import * as THREE8 from "three";
+import * as THREE9 from "three";
 function createTiltShiftPipeline(renderer2) {
-  const target = new THREE8.WebGLRenderTarget(1, 1, {
-    type: THREE8.HalfFloatType,
-    minFilter: THREE8.LinearFilter,
-    magFilter: THREE8.LinearFilter,
+  const target = new THREE9.WebGLRenderTarget(1, 1, {
+    type: THREE9.HalfFloatType,
+    minFilter: THREE9.LinearFilter,
+    magFilter: THREE9.LinearFilter,
     depthBuffer: true,
     stencilBuffer: false
   });
-  const postScene = new THREE8.Scene();
-  const postCamera = new THREE8.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const material = new THREE8.ShaderMaterial({
+  const postScene = new THREE9.Scene();
+  const postCamera = new THREE9.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const material = new THREE9.ShaderMaterial({
     uniforms: {
       tDiffuse: { value: target.texture },
-      uResolution: { value: new THREE8.Vector2(1, 1) },
+      uResolution: { value: new THREE9.Vector2(1, 1) },
       uFocus: { value: 0.5 },
       uBand: { value: 0.18 },
       uStrength: { value: 0.01 }
@@ -2488,7 +3215,7 @@ function createTiltShiftPipeline(renderer2) {
       }
     `
   });
-  const quad = new THREE8.Mesh(new THREE8.PlaneGeometry(2, 2), material);
+  const quad = new THREE9.Mesh(new THREE9.PlaneGeometry(2, 2), material);
   quad.frustumCulled = false;
   postScene.add(quad);
   return {
@@ -2516,27 +3243,27 @@ function createTiltShiftPipeline(renderer2) {
 
 // src/main.js
 var app = document.getElementById("app");
-var renderer = new THREE9.WebGLRenderer({
+var renderer = new THREE10.WebGLRenderer({
   antialias: true,
   powerPreference: "high-performance"
 });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.outputColorSpace = THREE9.SRGBColorSpace;
-renderer.toneMapping = THREE9.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE10.SRGBColorSpace;
+renderer.toneMapping = THREE10.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE9.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE10.PCFSoftShadowMap;
 renderer.info.autoReset = false;
 renderer.domElement.setAttribute("aria-label", "TINYCITY miniature city");
 app.replaceChildren(renderer.domElement);
-var scene = new THREE9.Scene();
-scene.background = new THREE9.Color(palette_default.sky.day.top);
-var camera = new THREE9.PerspectiveCamera(35, 1, 0.1, 600);
+var scene = new THREE10.Scene();
+scene.background = new THREE10.Color(palette_default.sky.day.top);
+var camera = new THREE10.PerspectiveCamera(35, 1, 0.1, 600);
 camera.position.set(43, 40, 53);
 camera.lookAt(0, 0, 0);
-var hemi = new THREE9.HemisphereLight(palette_default.sky.day.top, palette_default.sand, 1.2);
+var hemi = new THREE10.HemisphereLight(palette_default.sky.day.top, palette_default.sand, 1.2);
 scene.add(hemi);
-var sun = new THREE9.DirectionalLight(palette_default.glow, 3.1);
+var sun = new THREE10.DirectionalLight(palette_default.glow, 3.1);
 sun.position.set(-44, 46, 30);
 sun.target.position.set(0, 0, 0);
 sun.castShadow = true;
@@ -2552,7 +3279,7 @@ sun.shadow.normalBias = 0.04;
 scene.add(sun);
 scene.add(sun.target);
 var post = createTiltShiftPipeline(renderer);
-var drawingSize = new THREE9.Vector2();
+var drawingSize = new THREE10.Vector2();
 var scenario = {
   seed: 42,
   timeOfDay: 17,
@@ -2572,7 +3299,10 @@ var metrics = {
   textures: 0,
   buildings: 0,
   waterCells: 0,
-  cloudBlobs: 0
+  cloudBlobs: 0,
+  windowQuads: 0,
+  litWindows: 0,
+  windowMeshes: 0
 };
 window.__TINYCITY_METRICS__ = metrics;
 var city = null;
@@ -2603,6 +3333,9 @@ function rebuild(seed) {
   metrics.buildings = spec.buildings.length;
   metrics.waterCells = spec.water.cells.length;
   metrics.cloudBlobs = city.kits.clouds.mesh.count;
+  metrics.windowQuads = city.kits.housing?.stats?.windowQuads ?? 0;
+  metrics.litWindows = city.kits.housing?.stats?.litWindows ?? 0;
+  metrics.windowMeshes = city.kits.housing?.stats?.windowMeshes ?? 0;
 }
 function render() {
   renderer.info.reset();

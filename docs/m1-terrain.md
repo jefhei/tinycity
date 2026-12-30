@@ -17,7 +17,8 @@
 - `src/build/index.js`: `buildCity(spec, ctx)` builder spine with `update`,
   `setTime`, `setWeather`, `setQuality`, `rebuild` and `dispose`.
 - `src/main.js` renders the full `generateCity(seed)` terrain/backdrop; roads
-  arrived with M2-T1 and buildings, landmarks and props follow in later M2 tasks.
+  and old-town houses arrived with M2-T1/M2-T2 and modern blocks, landmarks and
+  props follow in later M2 tasks.
 
 ## Canonical terrain shots
 
