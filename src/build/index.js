@@ -1,8 +1,9 @@
-/** City builder spine. M1-T4 provides terrain, water and backdrop kits. */
+/** City builder spine. M1-T4 terrain/water/backdrop plus M2-T1 roads. */
 import * as THREE from 'three';
 import palette from '../data/palette.js';
 import { build as buildTile } from './tile.js';
 import { build as buildWater } from './water.js';
+import { build as buildRoads } from './roads.js';
 import { build as buildSky } from './sky.js';
 import { build as buildClouds } from './clouds.js';
 
@@ -32,11 +33,18 @@ export function buildCity(spec, ctx = {}) {
     kits = {
       tile: buildTile(nextSpec, context),
       water: buildWater(nextSpec, context),
+      roads: buildRoads(nextSpec, context),
       sky: buildSky(nextSpec, context),
       clouds: buildClouds(nextSpec, context),
     };
     root.name = `tinycity-${nextSpec.seed}`;
-    root.add(kits.tile.group, kits.water.group, kits.sky.group, kits.clouds.group);
+    root.add(
+      kits.tile.group,
+      kits.water.group,
+      kits.roads.group,
+      kits.sky.group,
+      kits.clouds.group,
+    );
   }
 
   mount(spec);

@@ -39,7 +39,7 @@ canvas {
   <main id="app" aria-label="TINYCITY viewport"></main>
   <script type="module">
 // src/main.js
-import * as THREE8 from "three";
+import * as THREE9 from "three";
 
 // src/data/palette.js
 var palette = {
@@ -1428,7 +1428,7 @@ function generateCity(seed) {
 }
 
 // src/build/index.js
-import * as THREE6 from "three";
+import * as THREE7 from "three";
 
 // src/build/tile.js
 import * as THREE2 from "three";
@@ -1943,12 +1943,282 @@ function build2(spec, ctx = {}) {
   };
 }
 
-// src/build/sky.js
+// src/build/roads.js
 import * as THREE4 from "three";
+var KERB_EXTRA = 0.36;
+var PLAZA_Y = 6e-3;
+var KERB_Y = 0.012;
+var ROAD_Y = 0.024;
+var DECK_TOP = 0.03;
+var DECK_THICKNESS = 0.3;
+var BRIDGE_ROAD_Y = DECK_TOP + 8e-3;
+var PIER_BOTTOM = -1.35;
+var RAIL_BEAM_Y = DECK_TOP + 0.26 + 0.25;
+var POST_Y = DECK_TOP + 0.25;
+var POST_HEIGHT = 0.5;
+function addTopQuad(builder, x0, z0, x1, z1, y, color) {
+  builder.addQuad(
+    [
+      [x0, y, z0],
+      [x0, y, z1],
+      [x1, y, z1],
+      [x1, y, z0]
+    ],
+    color
+  );
+}
+function addRibbonSegment(builder, a, b, width, y, color) {
+  const half = width / 2;
+  if (a[1] === b[1]) {
+    const x0 = Math.min(a[0], b[0]);
+    const x1 = Math.max(a[0], b[0]);
+    addTopQuad(builder, x0, a[1] - half, x1, a[1] + half, y, color);
+    return;
+  }
+  const z0 = Math.min(a[1], b[1]);
+  const z1 = Math.max(a[1], b[1]);
+  addTopQuad(builder, a[0] - half, z0, a[0] + half, z1, y, color);
+}
+function addVertexPatch(builder, x, z, width, y, color) {
+  const half = width / 2;
+  addTopQuad(builder, x - half, z - half, x + half, z + half, y, color);
+}
+function isClosed(points) {
+  if (points.length < 5) return false;
+  const first = points[0];
+  const last = points[points.length - 1];
+  return first[0] === last[0] && first[1] === last[1];
+}
+function addRoadRibbon(builder, road) {
+  const kerbWidth = road.width + KERB_EXTRA;
+  for (let i = 0; i < road.points.length - 1; i += 1) {
+    const a = road.points[i];
+    const b = road.points[i + 1];
+    addRibbonSegment(builder, a, b, kerbWidth, KERB_Y, palette_default.kerb);
+    addRibbonSegment(builder, a, b, road.width, ROAD_Y, palette_default.road);
+  }
+  const vertices = isClosed(road.points) ? road.points.slice(0, -1) : road.points;
+  for (const [x, z] of vertices) {
+    addVertexPatch(builder, x, z, kerbWidth, KERB_Y, palette_default.kerb);
+    addVertexPatch(builder, x, z, road.width, ROAD_Y, palette_default.road);
+  }
+}
+function findPlazaRing(roads) {
+  return roads.find(
+    (road) => road.kind === "street" && road.points.length >= 5 && isClosed(road.points)
+  );
+}
+function addPlazaPaving(builder, roads) {
+  const ring = findPlazaRing(roads);
+  if (!ring) return;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [x, z] of ring.points.slice(0, -1)) {
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+  }
+  const half = ring.width / 2;
+  const x0 = minX + half;
+  const x1 = maxX - half;
+  const z0 = minZ + half;
+  const z1 = maxZ - half;
+  if (x1 - x0 < 0.2 || z1 - z0 < 0.2) return;
+  const cols = Math.max(1, Math.round((x1 - x0) / 2));
+  const rows = Math.max(1, Math.round((z1 - z0) / 2));
+  const tileW = (x1 - x0) / cols;
+  const tileD = (z1 - z0) / rows;
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const xA = x0 + col * tileW;
+      const zA = z0 + row * tileD;
+      const color = (row + col) % 2 === 0 ? palette_default.paving : palette_default.sand;
+      addTopQuad(builder, xA, zA, xA + tileW, zA + tileD, PLAZA_Y, color);
+    }
+  }
+}
+function addBridge(builder, road) {
+  const [a, b] = road.points;
+  if (!a || !b) return;
+  const horizontal = a[1] === b[1];
+  const minX = Math.min(a[0], b[0]);
+  const maxX = Math.max(a[0], b[0]);
+  const minZ = Math.min(a[1], b[1]);
+  const maxZ = Math.max(a[1], b[1]);
+  const length = horizontal ? maxX - minX : maxZ - minZ;
+  if (!(length > 0)) return;
+  const centerX = (a[0] + b[0]) / 2;
+  const centerZ = (a[1] + b[1]) / 2;
+  const deckWidth = road.width + 0.6;
+  const deckY = DECK_TOP - DECK_THICKNESS / 2;
+  const roadHalf = road.width / 2;
+  if (horizontal) {
+    builder.addBox(
+      length,
+      DECK_THICKNESS,
+      deckWidth,
+      centerX,
+      deckY,
+      centerZ,
+      palette_default.kerb
+    );
+    addTopQuad(
+      builder,
+      minX,
+      centerZ - roadHalf,
+      maxX,
+      centerZ + roadHalf,
+      BRIDGE_ROAD_Y,
+      palette_default.road
+    );
+  } else {
+    builder.addBox(
+      deckWidth,
+      DECK_THICKNESS,
+      length,
+      centerX,
+      deckY,
+      centerZ,
+      palette_default.kerb
+    );
+    addTopQuad(
+      builder,
+      centerX - roadHalf,
+      minZ,
+      centerX + roadHalf,
+      maxZ,
+      BRIDGE_ROAD_Y,
+      palette_default.road
+    );
+  }
+  const deckBottom = DECK_TOP - DECK_THICKNESS;
+  const pierHeight = deckBottom - PIER_BOTTOM;
+  const pierY = (deckBottom + PIER_BOTTOM) / 2;
+  for (const fraction of [0.25, 0.75]) {
+    if (horizontal) {
+      const x = minX + length * fraction;
+      builder.addBox(
+        0.55,
+        pierHeight,
+        deckWidth - 0.5,
+        x,
+        pierY,
+        centerZ,
+        palette_default.rock.dark
+      );
+    } else {
+      const z = minZ + length * fraction;
+      builder.addBox(
+        deckWidth - 0.5,
+        pierHeight,
+        0.55,
+        centerX,
+        pierY,
+        z,
+        palette_default.rock.dark
+      );
+    }
+  }
+  const railOffset = deckWidth / 2 - 0.09;
+  const postCount = Math.max(3, Math.round(length / 1.05) + 1);
+  for (let side = -1; side <= 1; side += 2) {
+    if (horizontal) {
+      const z = centerZ + side * railOffset;
+      builder.addBox(
+        length,
+        0.09,
+        0.09,
+        centerX,
+        RAIL_BEAM_Y,
+        z,
+        palette_default.kerb
+      );
+      for (let i = 0; i < postCount; i += 1) {
+        const x = minX + length * i / (postCount - 1);
+        builder.addBox(0.1, POST_HEIGHT, 0.1, x, POST_Y, z, palette_default.kerb);
+      }
+    } else {
+      const x = centerX + side * railOffset;
+      builder.addBox(
+        0.09,
+        0.09,
+        length,
+        x,
+        RAIL_BEAM_Y,
+        centerZ,
+        palette_default.kerb
+      );
+      for (let i = 0; i < postCount; i += 1) {
+        const z = minZ + length * i / (postCount - 1);
+        builder.addBox(0.1, POST_HEIGHT, 0.1, x, POST_Y, z, palette_default.kerb);
+      }
+    }
+  }
+}
+function collectRoads(spec) {
+  const roads = Array.isArray(spec.roads) ? [...spec.roads] : [];
+  if (!roads.some((road) => road.kind === "bridge") && spec.water && spec.water.bridge) {
+    const bridge = spec.water.bridge;
+    if (Number.isFinite(bridge.xMin) && Number.isFinite(bridge.xMax) && Number.isFinite(bridge.z)) {
+      roads.push({
+        id: "bridge-legacy",
+        kind: "bridge",
+        width: bridge.width ?? 2.4,
+        points: [
+          [bridge.xMin, bridge.z],
+          [bridge.xMax, bridge.z]
+        ]
+      });
+    }
+  }
+  return roads;
+}
+function buildRoads(spec) {
+  const builder = new FlatMeshBuilder();
+  const roads = collectRoads(spec);
+  for (const road of roads) {
+    if (road.kind === "bridge") continue;
+    addRoadRibbon(builder, road);
+  }
+  addPlazaPaving(builder, roads);
+  for (const road of roads) {
+    if (road.kind === "bridge") addBridge(builder, road);
+  }
+  const geometry = builder.build();
+  const mesh = new THREE4.Mesh(geometry, flatMaterial());
+  mesh.name = "roads";
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+function build3(spec, ctx = {}) {
+  const mesh = buildRoads(spec);
+  const group = new THREE4.Group();
+  group.name = "roads-kit";
+  group.add(mesh);
+  let disposed = false;
+  return {
+    group,
+    mesh,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      mesh.geometry?.dispose();
+      mesh.material?.dispose();
+      group.remove(mesh);
+    }
+  };
+}
+
+// src/build/sky.js
+import * as THREE5 from "three";
 function buildSkyDome() {
-  const geometry = new THREE4.SphereGeometry(240, 32, 16);
-  const material = new THREE4.ShaderMaterial({
-    side: THREE4.BackSide,
+  const geometry = new THREE5.SphereGeometry(240, 32, 16);
+  const material = new THREE5.ShaderMaterial({
+    side: THREE5.BackSide,
     depthWrite: false,
     uniforms: {
       uTop: { value: colorOf(palette_default.sky.golden.top).clone() },
@@ -1978,15 +2248,15 @@ function buildSkyDome() {
       }
     `
   });
-  const mesh = new THREE4.Mesh(geometry, material);
+  const mesh = new THREE5.Mesh(geometry, material);
   mesh.name = "sky";
   mesh.frustumCulled = false;
   mesh.renderOrder = -1;
   return mesh;
 }
-function build3(spec, ctx = {}) {
+function build4(spec, ctx = {}) {
   const mesh = buildSkyDome();
-  const group = new THREE4.Group();
+  const group = new THREE5.Group();
   group.name = "sky-kit";
   group.add(mesh);
   let disposed = false;
@@ -2004,7 +2274,7 @@ function build3(spec, ctx = {}) {
 }
 
 // src/build/clouds.js
-import * as THREE5 from "three";
+import * as THREE6 from "three";
 var CLOUD_BLOBS = 40;
 var CLUSTER_COUNT = 10;
 function cloudMatrices(seed) {
@@ -2022,7 +2292,7 @@ function cloudMatrices(seed) {
       scale: below ? rng.range(1.8, 3) : rng.range(2.2, 3.8)
     });
   }
-  const dummy = new THREE5.Object3D();
+  const dummy = new THREE6.Object3D();
   const matrices = [];
   for (let i = 0; i < CLOUD_BLOBS; i += 1) {
     const cluster = clusters[i % CLUSTER_COUNT];
@@ -2048,12 +2318,12 @@ function cloudMatrices(seed) {
   return matrices;
 }
 function buildClouds(spec) {
-  const geometry = new THREE5.IcosahedronGeometry(1, 0);
-  const material = new THREE5.MeshLambertMaterial({
+  const geometry = new THREE6.IcosahedronGeometry(1, 0);
+  const material = new THREE6.MeshLambertMaterial({
     color: palette_default.snow,
     flatShading: true
   });
-  const mesh = new THREE5.InstancedMesh(geometry, material, CLOUD_BLOBS);
+  const mesh = new THREE6.InstancedMesh(geometry, material, CLOUD_BLOBS);
   const matrices = cloudMatrices(spec.seed ?? 0);
   for (let i = 0; i < matrices.length; i += 1) {
     mesh.setMatrixAt(i, matrices[i]);
@@ -2066,9 +2336,9 @@ function buildClouds(spec) {
   mesh.userData.blobCount = CLOUD_BLOBS;
   return mesh;
 }
-function build4(spec, ctx = {}) {
+function build5(spec, ctx = {}) {
   const mesh = buildClouds(spec);
-  const group = new THREE5.Group();
+  const group = new THREE6.Group();
   group.name = "clouds-kit";
   group.add(mesh);
   let disposed = false;
@@ -2087,7 +2357,7 @@ function build4(spec, ctx = {}) {
 
 // src/build/index.js
 function buildCity(spec, ctx = {}) {
-  const root = new THREE6.Group();
+  const root = new THREE7.Group();
   const state = {
     time: 0,
     weather: "clear",
@@ -2110,11 +2380,18 @@ function buildCity(spec, ctx = {}) {
     kits = {
       tile: build(nextSpec, context),
       water: build2(nextSpec, context),
-      sky: build3(nextSpec, context),
-      clouds: build4(nextSpec, context)
+      roads: build3(nextSpec, context),
+      sky: build4(nextSpec, context),
+      clouds: build5(nextSpec, context)
     };
     root.name = `tinycity-${nextSpec.seed}`;
-    root.add(kits.tile.group, kits.water.group, kits.sky.group, kits.clouds.group);
+    root.add(
+      kits.tile.group,
+      kits.water.group,
+      kits.roads.group,
+      kits.sky.group,
+      kits.clouds.group
+    );
   }
   mount(spec);
   return {
@@ -2150,21 +2427,21 @@ function buildCity(spec, ctx = {}) {
 }
 
 // src/env/post.js
-import * as THREE7 from "three";
+import * as THREE8 from "three";
 function createTiltShiftPipeline(renderer2) {
-  const target = new THREE7.WebGLRenderTarget(1, 1, {
-    type: THREE7.HalfFloatType,
-    minFilter: THREE7.LinearFilter,
-    magFilter: THREE7.LinearFilter,
+  const target = new THREE8.WebGLRenderTarget(1, 1, {
+    type: THREE8.HalfFloatType,
+    minFilter: THREE8.LinearFilter,
+    magFilter: THREE8.LinearFilter,
     depthBuffer: true,
     stencilBuffer: false
   });
-  const postScene = new THREE7.Scene();
-  const postCamera = new THREE7.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const material = new THREE7.ShaderMaterial({
+  const postScene = new THREE8.Scene();
+  const postCamera = new THREE8.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const material = new THREE8.ShaderMaterial({
     uniforms: {
       tDiffuse: { value: target.texture },
-      uResolution: { value: new THREE7.Vector2(1, 1) },
+      uResolution: { value: new THREE8.Vector2(1, 1) },
       uFocus: { value: 0.5 },
       uBand: { value: 0.18 },
       uStrength: { value: 0.01 }
@@ -2211,7 +2488,7 @@ function createTiltShiftPipeline(renderer2) {
       }
     `
   });
-  const quad = new THREE7.Mesh(new THREE7.PlaneGeometry(2, 2), material);
+  const quad = new THREE8.Mesh(new THREE8.PlaneGeometry(2, 2), material);
   quad.frustumCulled = false;
   postScene.add(quad);
   return {
@@ -2239,27 +2516,27 @@ function createTiltShiftPipeline(renderer2) {
 
 // src/main.js
 var app = document.getElementById("app");
-var renderer = new THREE8.WebGLRenderer({
+var renderer = new THREE9.WebGLRenderer({
   antialias: true,
   powerPreference: "high-performance"
 });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.outputColorSpace = THREE8.SRGBColorSpace;
-renderer.toneMapping = THREE8.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE9.SRGBColorSpace;
+renderer.toneMapping = THREE9.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE8.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE9.PCFSoftShadowMap;
 renderer.info.autoReset = false;
 renderer.domElement.setAttribute("aria-label", "TINYCITY miniature city");
 app.replaceChildren(renderer.domElement);
-var scene = new THREE8.Scene();
-scene.background = new THREE8.Color(palette_default.sky.day.top);
-var camera = new THREE8.PerspectiveCamera(35, 1, 0.1, 600);
+var scene = new THREE9.Scene();
+scene.background = new THREE9.Color(palette_default.sky.day.top);
+var camera = new THREE9.PerspectiveCamera(35, 1, 0.1, 600);
 camera.position.set(43, 40, 53);
 camera.lookAt(0, 0, 0);
-var hemi = new THREE8.HemisphereLight(palette_default.sky.day.top, palette_default.sand, 1.2);
+var hemi = new THREE9.HemisphereLight(palette_default.sky.day.top, palette_default.sand, 1.2);
 scene.add(hemi);
-var sun = new THREE8.DirectionalLight(palette_default.glow, 3.1);
+var sun = new THREE9.DirectionalLight(palette_default.glow, 3.1);
 sun.position.set(-44, 46, 30);
 sun.target.position.set(0, 0, 0);
 sun.castShadow = true;
@@ -2275,7 +2552,7 @@ sun.shadow.normalBias = 0.04;
 scene.add(sun);
 scene.add(sun.target);
 var post = createTiltShiftPipeline(renderer);
-var drawingSize = new THREE8.Vector2();
+var drawingSize = new THREE9.Vector2();
 var scenario = {
   seed: 42,
   timeOfDay: 17,

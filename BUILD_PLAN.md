@@ -46,7 +46,7 @@ None. All human work in this plan is the milestone Review Loop, not a build task
 
 | Task | Description | Depends On | Est. |
 |---|---|---|---|
-| [ ] M2-T1 | Road & bridge builder (`src/build/roads.js`): road ribbons with kerbs along the spec polylines, plaza paving, bridge deck + piers + railings with the road continuing across it (PRD F5) | M1-T4 | 0.5d |
+| [x] M2-T1 | Road & bridge builder (`src/build/roads.js`): road ribbons with kerbs along the spec polylines, plaza paving, bridge deck + piers + railings with the road continuing across it (PRD F5) | M1-T4 | 0.5d |
 | [ ] M2-T2 | Old-town house kit (`src/build/housing.js`): gabled/hip low-poly houses with dormers, chimneys, doors, shuttered windows and some awnings, 1-3 storeys from spec, saturated plaster/roof palette from `palette.js`, merged to <= 3 geometries; all window quads merged into one mesh with a per-window `lit` attribute (§7.2) (PRD F6, F10) | M2-T1 | 1.0d |
 | [ ] M2-T3 | Modern district kit (`src/build/modern.js`): 2-5 mid-rise blocks with setbacks, glass window bands, rooftop units/antennae; visibly taller than the old town; merged per kit (PRD F7) | M2-T1 | 0.5d |
 | [ ] M2-T4 | Landmark kit (`src/build/landmarks.js`): clock tower / campanile with a clock face on the plaza; market hall with awning stalls; park fountain + benches; quay furniture (bollards, crates); lighthouse on bay seeds; boats (hull, mast, optional sail) (PRD F8) | M2-T2, M2-T3 | 0.75d |

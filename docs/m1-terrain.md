@@ -16,8 +16,8 @@
   below and around the tile, deterministically placed from the CitySpec seed.
 - `src/build/index.js`: `buildCity(spec, ctx)` builder spine with `update`,
   `setTime`, `setWeather`, `setQuality`, `rebuild` and `dispose`.
-- `src/main.js` now renders the full `generateCity(seed)` terrain/backdrop
-  (roads, buildings, landmarks and props arrive in M2).
+- `src/main.js` renders the full `generateCity(seed)` terrain/backdrop; roads
+  arrived with M2-T1 and buildings, landmarks and props follow in later M2 tasks.
 
 ## Canonical terrain shots
 
