@@ -73,6 +73,12 @@ const metrics = {
   windowQuads: 0,
   litWindows: 0,
   windowMeshes: 0,
+  landmarks: 0,
+  stalls: 0,
+  benches: 0,
+  bollards: 0,
+  crates: 0,
+  boats: 0,
 };
 window.__TINYCITY_METRICS__ = metrics;
 
@@ -113,6 +119,13 @@ function rebuild(seed) {
   metrics.windowQuads = windowStats.windowQuads;
   metrics.litWindows = windowStats.litWindows;
   metrics.windowMeshes = windowStats.windowMeshes;
+  const landmarkStats = city.kits.landmarks?.stats;
+  metrics.landmarks = landmarkStats?.landmarks ?? 0;
+  metrics.stalls = landmarkStats?.stalls ?? 0;
+  metrics.benches = landmarkStats?.benches ?? 0;
+  metrics.bollards = landmarkStats?.bollards ?? 0;
+  metrics.crates = landmarkStats?.crates ?? 0;
+  metrics.boats = landmarkStats?.boats ?? 0;
 }
 
 function render() {
