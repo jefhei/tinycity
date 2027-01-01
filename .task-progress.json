@@ -152,13 +152,15 @@
         {
           "id": "M2-T4",
           "desc": "Landmark kit (`src/build/landmarks.js`): clock tower / campanile with a clock face on the plaza; market hall with awning stalls; park fountain + benches; quay furniture (bollards, crates); lighthouse on bay seeds; boats (hull, mast, optional sail) (PRD F8)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M2-T2",
             "M2-T3"
           ],
-          "commit": null,
+          "commit": "c91710f",
+          "tests": "35 node:test tests green (generator/hash/validator suite); runtime gate green on seed 42 and all-canonical 4/4",
+          "verification": "Gate green: npm test && npm run build && npm run check:html && npm run check:html -- --seeds all-canonical; campanile with clock faces, market hall with awning stalls, fountain/benches, quay bollards/crates, bay-only lighthouse and convex-hull boats merged into 2 geometries; 17 draw calls, 35,380-37,292 triangles, 5 stalls/4 benches/5 bollards/3 crates/4 boats, 0 console/shader errors; docs/m2-landmarks.md records shots and metrics",
           "est": "0.75d"
         },
         {
