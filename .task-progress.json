@@ -139,12 +139,14 @@
         {
           "id": "M2-T3",
           "desc": "Modern district kit (`src/build/modern.js`): 2-5 mid-rise blocks with setbacks, glass window bands, rooftop units/antennae; visibly taller than the old town; merged per kit (PRD F7)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M2-T1"
           ],
-          "commit": null,
+          "commit": "555fc7c",
+          "tests": "35 node:test tests green (generator/hash/validator suite); runtime gate green on seed 42 and all-canonical 4/4",
+          "verification": "Gate green: npm test && npm run build && npm run check:html && npm run check:html -- --seeds all-canonical; set-back modern towers with glass pane bands, rooftop units and antennae; housing+modern windows merge into one city-windows mesh (556-763 quads, 89.7-92.2% lit flags); 13 draw calls, ~30k triangles, 0 console/shader errors; docs/m2-modern.md records shots and metrics",
           "est": "0.5d"
         },
         {
