@@ -6,7 +6,8 @@ import {
   OLD_TOWN_FLOOR_HEIGHT,
   OLD_TOWN_ROOF_HEIGHT,
 } from '../generate/buildings.js';
-import { FlatMeshBuilder, colorOf, flatMaterial } from './geometry.js';
+import { FlatMeshBuilder, flatMaterial } from './geometry.js';
+import { WindowBuilder, createWindowMaterial } from './windows.js';
 
 const EAVES = 0.08;
 const HIP_ROOF_HEIGHT = 1.6;
@@ -15,59 +16,6 @@ const WINDOW_HEIGHT = 0.56;
 const DOOR_WIDTH = 0.5;
 const DOOR_HEIGHT = 0.95;
 const LIT_PROBABILITY = 0.9;
-
-const WINDOW_VERTEX_SHADER = `
-  attribute float lit;
-  varying float vLit;
-
-  void main() {
-    vLit = lit;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const WINDOW_FRAGMENT_SHADER = `
-  uniform float uNight;
-  uniform vec3 uGlass;
-  uniform vec3 uGlow;
-  varying float vLit;
-
-  void main() {
-    float night = clamp(uNight, 0.0, 1.0);
-    vec3 color = mix(uGlass, uGlow, clamp(vLit, 0.0, 1.0) * night);
-    gl_FragColor = vec4(color, 1.0);
-  }
-`;
-
-class WindowBuilder {
-  constructor() {
-    this.positions = [];
-    this.lit = [];
-    this.quads = 0;
-    this.litCount = 0;
-  }
-
-  addQuad(points, isLit) {
-    const [a, b, c, d] = points;
-    this.positions.push(...a, ...b, ...c, ...a, ...c, ...d);
-    const flag = isLit ? 1 : 0;
-    for (let i = 0; i < 6; i += 1) this.lit.push(flag);
-    this.quads += 1;
-    if (flag) this.litCount += 1;
-  }
-
-  build() {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute(this.positions, 3),
-    );
-    geometry.setAttribute('lit', new THREE.Float32BufferAttribute(this.lit, 1));
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
-    return geometry;
-  }
-}
 
 function makeFrame(building) {
   const angle = (building.rotation * Math.PI) / 180;
@@ -747,10 +695,15 @@ export function build(spec, ctx = {}) {
   }
 
   const bodyBuilder = new FlatMeshBuilder();
-  const windowBuilder = new WindowBuilder();
+  const ownsWindows = !ctx.windowSink;
+  const windowBuilder = ctx.windowSink ?? new WindowBuilder();
+  const quadsBefore = windowBuilder.quads;
+  const litBefore = windowBuilder.litCount;
   houses.forEach((building, index) => {
     addHouse(bodyBuilder, windowBuilder, building, index, spec);
   });
+  const windowQuads = windowBuilder.quads - quadsBefore;
+  const litWindows = windowBuilder.litCount - litBefore;
 
   const bodyGeometry = bodyBuilder.build();
   const bodyMesh = new THREE.Mesh(bodyGeometry, flatMaterial());
@@ -758,29 +711,25 @@ export function build(spec, ctx = {}) {
   bodyMesh.castShadow = true;
   bodyMesh.receiveShadow = true;
 
-  const windowGeometry = windowBuilder.build();
-  const windowMaterial = new THREE.ShaderMaterial({
-    uniforms: {
-      uNight: { value: 0 },
-      uGlass: { value: colorOf(palette.modern.glass).clone() },
-      uGlow: { value: colorOf(palette.glow).clone() },
-    },
-    vertexShader: WINDOW_VERTEX_SHADER,
-    fragmentShader: WINDOW_FRAGMENT_SHADER,
-    side: THREE.FrontSide,
-  });
-  const windowMesh = new THREE.Mesh(windowGeometry, windowMaterial);
-  windowMesh.name = 'housing-windows';
-  windowMesh.castShadow = false;
-  windowMesh.receiveShadow = false;
-
-  group.add(bodyMesh, windowMesh);
+  let windowMesh = null;
+  let windowMaterial = null;
+  if (ownsWindows) {
+    const windowGeometry = windowBuilder.build();
+    windowMaterial = createWindowMaterial();
+    windowMesh = new THREE.Mesh(windowGeometry, windowMaterial);
+    windowMesh.name = 'housing-windows';
+    windowMesh.castShadow = false;
+    windowMesh.receiveShadow = false;
+    group.add(bodyMesh, windowMesh);
+  } else {
+    group.add(bodyMesh);
+  }
   const stats = {
     houses: houses.length,
-    geometries: 2,
-    windowMeshes: 1,
-    windowQuads: windowBuilder.quads,
-    litWindows: windowBuilder.litCount,
+    geometries: ownsWindows ? 2 : 1,
+    windowMeshes: ownsWindows ? 1 : 0,
+    windowQuads,
+    litWindows,
   };
   let disposed = false;
   return {
@@ -793,9 +742,12 @@ export function build(spec, ctx = {}) {
       disposed = true;
       bodyMesh.geometry?.dispose();
       bodyMesh.material?.dispose();
-      windowMesh.geometry?.dispose();
-      windowMesh.material?.dispose();
-      group.remove(bodyMesh, windowMesh);
+      group.remove(bodyMesh);
+      if (windowMesh) {
+        windowMesh.geometry?.dispose();
+        windowMesh.material?.dispose();
+        group.remove(windowMesh);
+      }
     },
   };
 }

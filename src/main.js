@@ -109,9 +109,10 @@ function rebuild(seed) {
   metrics.buildings = spec.buildings.length;
   metrics.waterCells = spec.water.cells.length;
   metrics.cloudBlobs = city.kits.clouds.mesh.count;
-  metrics.windowQuads = city.kits.housing?.stats?.windowQuads ?? 0;
-  metrics.litWindows = city.kits.housing?.stats?.litWindows ?? 0;
-  metrics.windowMeshes = city.kits.housing?.stats?.windowMeshes ?? 0;
+  const windowStats = city.windowStats;
+  metrics.windowQuads = windowStats.windowQuads;
+  metrics.litWindows = windowStats.litWindows;
+  metrics.windowMeshes = windowStats.windowMeshes;
 }
 
 function render() {

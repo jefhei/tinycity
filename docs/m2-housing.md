@@ -52,6 +52,11 @@ errors, 0 uncaught exceptions, 0 shader errors and a clean artifact scan
 above the later day/night nighttime 80% threshold; `uNight` starts at 0, so
 all windows are unlit by day.
 
+**M2-T3 follow-up:** the city now merges housing and modern windows into one
+shared `city-windows` mesh with a single material (`city.windowStats`). The
+window counts in the table above are the M2-T2 housing-kit figures; consolidated
+city window counts are recorded in `docs/m2-modern.md`.
+
 ## Human review — pending
 
 - [ ] Houses read as 1–3 storey gabled/hip low-poly houses
