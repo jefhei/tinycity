@@ -179,13 +179,15 @@
         {
           "id": "M2-T6",
           "desc": "Stylised look pass + post (`src/env/post.js`, `src/build/sky.js`, materials): flat-shaded palette-only materials (no hex outside `palette.js`), single sun with tile-fitted soft shadow map, sky-dome gradient, tilt-shift blur band + calibrated bloom + light vignette, quality hooks for the §10 ladder (PRD F10)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M2-T5",
             "M1-T4"
           ],
-          "commit": null,
+          "commit": "a581b00",
+          "tests": "39 node:test tests green (adds builder contract, scene-disposal child count, idempotent kit dispose, rebuild window mesh, single lit-window mesh, deterministic lit flags and post quality hooks)",
+          "verification": "Gate green: npm test && npm run build && npm run check:html && npm run check:html -- --seeds all-canonical; HDR post with half-res bloom, quality-driven tilt-shift passes/vignette, shadow map sizes 512/1024/2048 and check-headless --quality; 37 draw calls / 48,464-50,258 triangles at med, 34 draw calls at low, 0 console/shader errors, clean artifact; docs/m2-look.md records quality presets, shots and metrics",
           "est": "0.75d"
         }
       ]
