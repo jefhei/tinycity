@@ -166,12 +166,14 @@
         {
           "id": "M2-T5",
           "desc": "Props & vegetation (`src/build/props.js`): instanced round and conifer trees, streetlamps (instanced bulbs), hedges, crates/barrels, parked cars; counts and placement from spec (PRD F9)",
-          "status": "pending",
+          "status": "done",
           "human_gated": false,
           "depends_on": [
             "M2-T2"
           ],
-          "commit": null,
+          "commit": "7a863df",
+          "tests": "35 node:test tests green (generator/hash/validator suite); runtime gate green on seed 42 and all-canonical 4/4",
+          "verification": "Gate green: npm test && npm run build && npm run check:html && npm run check:html -- --seeds all-canonical; instanced round/conifer trees (40 total), merged lamp posts + instanced bulbs (26), instanced parked cars (4) and 10 builder-derived park hedges; 34 draw calls, 47,724-50,252 triangles, 0 console/shader errors; crate props alternate crates/barrels; PRD F9 vs §7.1 hedge/barrel enum conflict flagged in docs/m2-props.md",
           "est": "0.5d"
         },
         {
