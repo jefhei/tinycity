@@ -1,4 +1,4 @@
-// TINYCITY — M1-T4 terrain, water and sky backdrop from the CitySpec.
+// TINYCITY — M2 look pass: full CitySpec city, quality-scaled shadows and post.
 import * as THREE from 'three';
 import palette from './data/palette.js';
 import { generateCity } from './generate/index.js';
@@ -54,9 +54,12 @@ const scenario = {
   timeOfDay: 17,
   weather: 'clear',
   view: 'diorama',
+  quality: 'med',
 };
 const WEATHERS = new Set(['clear', 'rain', 'snow']);
 const VIEWS = new Set(['diorama', 'street', 'aerial', 'harbour', 'modern']);
+const QUALITIES = new Set(['low', 'med', 'high']);
+const SHADOW_MAP_SIZE = { low: 512, med: 1024, high: 2048 };
 
 const metrics = {
   seed: scenario.seed,
@@ -84,10 +87,28 @@ const metrics = {
   lamps: 0,
   cars: 0,
   hedges: 0,
+  quality: scenario.quality,
 };
 window.__TINYCITY_METRICS__ = metrics;
 
 let city = null;
+
+function applyShadowQuality(quality) {
+  const size = SHADOW_MAP_SIZE[quality] ?? 1024;
+  if (sun.shadow.mapSize.x === size && sun.shadow.mapSize.y === size) return;
+  sun.shadow.mapSize.set(size, size);
+  if (sun.shadow.map) {
+    sun.shadow.map.dispose();
+    sun.shadow.map = null;
+  }
+}
+
+function applyQuality(quality) {
+  post.setQuality(quality);
+  applyShadowQuality(quality);
+  if (city) city.setQuality(quality);
+  metrics.quality = quality;
+}
 
 function resize() {
   const width = Math.max(1, app.clientWidth || window.innerWidth);
@@ -108,12 +129,13 @@ function rebuild(seed) {
   if (city) city.dispose();
 
   const buildStart = performance.now();
-  city = buildCity(spec, { palette, quality: 'med' });
+  city = buildCity(spec, { palette, quality: scenario.quality });
   scene.add(city.root);
   const buildMs = performance.now() - buildStart;
 
   scenario.seed = spec.seed;
   metrics.seed = spec.seed;
+  metrics.quality = scenario.quality;
   metrics.generateMs = generateMs;
   metrics.buildMs = buildMs;
   metrics.totalBuildMs = generateMs + buildMs;
@@ -169,18 +191,25 @@ function validatePatch(patch) {
   if ('view' in patch && !VIEWS.has(patch.view)) {
     throw new RangeError(`invalid view: ${patch.view}`);
   }
+  if ('quality' in patch && !QUALITIES.has(patch.quality)) {
+    throw new RangeError(`invalid quality: ${patch.quality}`);
+  }
   return patch;
 }
 
 function applyScenario(rawPatch = {}) {
   const patch = validatePatch({ ...rawPatch });
-  if ('seed' in patch && patch.seed !== scenario.seed) {
-    rebuild(patch.seed);
-    render();
-  }
   if ('timeOfDay' in patch) scenario.timeOfDay = patch.timeOfDay;
   if ('weather' in patch) scenario.weather = patch.weather;
   if ('view' in patch) scenario.view = patch.view;
+  if ('quality' in patch) {
+    scenario.quality = patch.quality;
+    applyQuality(patch.quality);
+  }
+  if ('seed' in patch && patch.seed !== scenario.seed) {
+    rebuild(patch.seed);
+  }
+  render();
   return { ...scenario };
 }
 
@@ -193,6 +222,7 @@ window.__TINYCITY_TEST__ = {
 window.addEventListener('resize', resize);
 
 resize();
+applyQuality(scenario.quality);
 rebuild(42);
 render();
 window.__TINYCITY_READY__ = true;

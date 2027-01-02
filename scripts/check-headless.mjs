@@ -22,9 +22,16 @@ import {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const artifactPath = path.join(root, 'dist/tinycity.html');
 
-const DEFAULT_STATE = { seed: 42, timeOfDay: 17, weather: 'clear', view: 'diorama' };
+const DEFAULT_STATE = {
+  seed: 42,
+  timeOfDay: 17,
+  weather: 'clear',
+  view: 'diorama',
+  quality: 'med',
+};
 const WEATHERS = ['clear', 'rain', 'snow'];
 const VIEWS = ['diorama', 'street', 'aerial', 'harbour', 'modern'];
+const QUALITIES = ['low', 'med', 'high'];
 const SHADER_ERROR = /THREE\.WebGLProgram:\s*Shader Error|Shader Error/i;
 
 const USAGE = `Usage: node scripts/check-headless.mjs [options]
@@ -33,6 +40,7 @@ const USAGE = `Usage: node scripts/check-headless.mjs [options]
   --times    <h,h,...>                           hours 0..24 (default 17)
   --weather  <clear,rain,snow>                   weather states (default clear)
   --views    <diorama,street,aerial,harbour,modern>  camera views (default diorama)
+  --quality  <low,med,high>                      quality tier (default med)
   --timeout  <ms>                                readiness timeout (default 30000)
   --help                                         show this help
 
@@ -90,6 +98,7 @@ function parseArgs(argv) {
     times: null,
     weather: null,
     views: null,
+    quality: null,
     timeout: 30000,
     help: false,
   };
@@ -125,6 +134,10 @@ function parseArgs(argv) {
         if (opts.views) throw new Error('--views given more than once');
         opts.views = parseEnumList(readValue(), VIEWS, 'views');
         break;
+      case '--quality':
+        if (opts.quality) throw new Error('--quality given more than once');
+        opts.quality = parseEnumList(readValue(), QUALITIES, 'quality');
+        break;
       case '--timeout': {
         const timeout = Number(readValue());
         if (!Number.isFinite(timeout) || timeout <= 0) throw new Error('--timeout must be a positive number');
@@ -143,17 +156,20 @@ function parseArgs(argv) {
 }
 
 function buildScenarios(opts) {
-  if (!opts.seeds && !opts.times && !opts.weather && !opts.views) return null;
+  if (!opts.seeds && !opts.times && !opts.weather && !opts.views && !opts.quality) return null;
   const seeds = opts.seeds ?? [DEFAULT_STATE.seed];
   const times = opts.times ?? [DEFAULT_STATE.timeOfDay];
   const weather = opts.weather ?? [DEFAULT_STATE.weather];
   const views = opts.views ?? [DEFAULT_STATE.view];
+  const qualities = opts.quality ?? [DEFAULT_STATE.quality];
   const scenarios = [];
   for (const seed of seeds) {
     for (const timeOfDay of times) {
       for (const weatherState of weather) {
         for (const view of views) {
-          scenarios.push({ seed, timeOfDay, weather: weatherState, view });
+          for (const quality of qualities) {
+            scenarios.push({ seed, timeOfDay, weather: weatherState, view, quality });
+          }
         }
       }
     }
@@ -286,7 +302,7 @@ try {
 
   let walked = 0;
   for (const scenario of scenarios ?? []) {
-    phase = `seed=${scenario.seed} time=${scenario.timeOfDay} weather=${scenario.weather} view=${scenario.view}`;
+    phase = `seed=${scenario.seed} time=${scenario.timeOfDay} weather=${scenario.weather} view=${scenario.view} quality=${scenario.quality}`;
     const expression = `(() => {
       const api = window.__TINYCITY_TEST__;
       if (!api || typeof api.applyScenario !== 'function' || typeof api.getState !== 'function') {
@@ -356,8 +372,8 @@ try {
   );
   console.log(
     scenarios
-      ? `scenario walk: ${walked}/${scenarios.length} seed/time/weather/view combinations`
-      : 'scenario walk: skipped (pass --seeds/--times/--weather/--views to walk)',
+      ? `scenario walk: ${walked}/${scenarios.length} seed/time/weather/view/quality combinations`
+      : 'scenario walk: skipped (pass --seeds/--times/--weather/--views/--quality to walk)',
   );
   if (warnings.length) console.log(`console warnings (non-fatal): ${warnings.length}`);
 } catch (error) {
