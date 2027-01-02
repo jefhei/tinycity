@@ -39,7 +39,7 @@ canvas {
   <main id="app" aria-label="TINYCITY viewport"></main>
   <script type="module">
 // src/main.js
-import * as THREE13 from "three";
+import * as THREE14 from "three";
 
 // src/data/palette.js
 var palette = {
@@ -1431,7 +1431,7 @@ function generateCity(seed) {
 }
 
 // src/build/index.js
-import * as THREE11 from "three";
+import * as THREE12 from "three";
 
 // src/build/tile.js
 import * as THREE2 from "three";
@@ -4202,8 +4202,39 @@ function addBollard(builder, prop) {
     palette_default.kerb
   );
 }
-function addCrate(builder, prop) {
+function addCrate(builder, prop, index) {
   const frame = makeFrame3(prop);
+  if (index % 2 === 1) {
+    const wood2 = [palette_default.sand, palette_default.rock.light, palette_default.kerb][prop.variant % 3];
+    addLocalCylinder(builder, prop, frame, 0.17, 0.2, 0.5, 0, 0.25, 0, wood2);
+    for (const y of [0.15, 0.37]) {
+      addLocalCylinder(
+        builder,
+        prop,
+        frame,
+        0.205,
+        0.205,
+        0.05,
+        0,
+        y,
+        0,
+        palette_default.roofs[4]
+      );
+    }
+    addLocalCylinder(
+      builder,
+      prop,
+      frame,
+      0.16,
+      0.16,
+      0.03,
+      0,
+      0.52,
+      0,
+      palette_default.rock.dark
+    );
+    return;
+  }
   const size = 0.46 + 0.04 * (prop.variant % 2);
   const wood = [palette_default.sand, palette_default.rock.light, palette_default.kerb][prop.variant % 3];
   addLocalBox3(
@@ -4348,7 +4379,7 @@ function build6(spec, ctx = {}) {
   for (const prop of stalls) addStall(landmarkBuilder, prop);
   for (const prop of benches) addBench(landmarkBuilder, prop);
   for (const prop of bollards) addBollard(landmarkBuilder, prop);
-  for (const prop of crates) addCrate(landmarkBuilder, prop);
+  crates.forEach((prop, index) => addCrate(landmarkBuilder, prop, index));
   for (const prop of boatProps) addBoat(boatBuilder, prop, waterY);
   const landmarkGeometry = landmarkBuilder.build();
   const boatGeometry = boatProps.length ? boatBuilder.build() : null;
@@ -4396,12 +4427,448 @@ function build6(spec, ctx = {}) {
   };
 }
 
-// src/build/sky.js
+// src/build/props.js
 import * as THREE9 from "three";
+import { mergeGeometries as mergeGeometries2 } from "three/addons/utils/BufferGeometryUtils.js";
+var HEDGE_TARGET = 10;
+function makeFrame4(anchor) {
+  const angle = anchor.rotation * Math.PI / 180;
+  return {
+    angle,
+    cos: Math.cos(angle),
+    sin: Math.sin(angle)
+  };
+}
+function toWorld4(anchor, frame, x, y, z) {
+  return [
+    anchor.x + x * frame.cos + z * frame.sin,
+    y,
+    anchor.z - x * frame.sin + z * frame.cos
+  ];
+}
+function addLocalBox4(builder, anchor, frame, width, height, depth, x, y, z, color, rotations = {}) {
+  const geometry = new THREE9.BoxGeometry(width, height, depth);
+  if (rotations.rx) geometry.rotateX(rotations.rx);
+  if (rotations.ry) geometry.rotateY(rotations.ry);
+  if (rotations.rz) geometry.rotateZ(rotations.rz);
+  geometry.translate(x, y, z);
+  if (frame.angle) geometry.rotateY(frame.angle);
+  geometry.translate(anchor.x, 0, anchor.z);
+  builder.add(geometry, color);
+}
+function mergeParts(parts) {
+  const normalized = parts.map((geometry) => {
+    const prepared = geometry.index ? geometry.toNonIndexed() : geometry;
+    if (prepared !== geometry) geometry.dispose();
+    prepared.deleteAttribute("uv");
+    if (!prepared.getAttribute("normal")) prepared.computeVertexNormals();
+    return prepared;
+  });
+  const merged = mergeGeometries2(normalized, false);
+  for (const geometry of normalized) geometry.dispose();
+  if (!merged) throw new Error("failed to merge prop geometry");
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+function collectProps2(spec, kind) {
+  if (!Array.isArray(spec.props)) return [];
+  return spec.props.filter((prop) => prop && prop.kind === kind);
+}
+function deriveHedges(spec) {
+  const parkSet = /* @__PURE__ */ new Set();
+  const parkCells = [];
+  for (const district of spec.districts ?? []) {
+    if (!district || district.kind !== "park" || !Array.isArray(district.cells)) {
+      continue;
+    }
+    for (const [cx, cz] of district.cells) {
+      parkSet.add(cz * GRID + cx);
+      parkCells.push([cx, cz]);
+    }
+  }
+  if (!parkCells.length) return [];
+  const waterSet = new Set(
+    (spec.water?.cells ?? []).map(([cx, cz]) => cz * GRID + cx)
+  );
+  const roads = spec.roads ?? [];
+  const buildingBoxes = (spec.buildings ?? []).map(footprintBox);
+  const propPoints = (spec.props ?? []).map((prop) => ({
+    x: prop.x,
+    z: prop.z
+  }));
+  const candidates = [];
+  for (const [cx, cz] of parkCells) {
+    if (waterSet.has(cz * GRID + cx)) continue;
+    const x = cellCenter(cx);
+    const z = cellCenter(cz);
+    if (Math.abs(x) > 21.8 || Math.abs(z) > 21.8) continue;
+    const parkAt = (nx, nz) => inGrid(nx, nz) && parkSet.has(nz * GRID + nx);
+    const west = parkAt(cx - 1, cz);
+    const east = parkAt(cx + 1, cz);
+    const north = parkAt(cx, cz - 1);
+    const south = parkAt(cx, cz + 1);
+    const boundaryX = !west || !east;
+    const boundaryZ = !north || !south;
+    if (!boundaryX && !boundaryZ) continue;
+    if (pointOnRoad(x, z, roads, 0.55)) continue;
+    let blocked = false;
+    for (const box of buildingBoxes) {
+      if (x > box.x0 - 0.75 && x < box.x1 + 0.75 && z > box.z0 - 0.75 && z < box.z1 + 0.75) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+    for (const point of propPoints) {
+      if (Math.hypot(point.x - x, point.z - z) < 0.68) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+    const rotation = boundaryX && !boundaryZ ? Math.PI / 2 : 0;
+    candidates.push({ x, z, rotation });
+  }
+  candidates.sort((a, b) => a.z - b.z || a.x - b.x);
+  const rng = createRng(((spec.seed ?? 0) >>> 0 ^ 1374496523) >>> 0);
+  return rng.shuffle(candidates).slice(0, HEDGE_TARGET);
+}
+function build7(spec, ctx = {}) {
+  const group = new THREE9.Group();
+  group.name = "props-kit";
+  const meshes = [];
+  const geometries = /* @__PURE__ */ new Set();
+  const materials = /* @__PURE__ */ new Set();
+  const addMesh = (mesh) => {
+    meshes.push(mesh);
+    geometries.add(mesh.geometry);
+    materials.add(mesh.material);
+    group.add(mesh);
+  };
+  let lampMaterial = null;
+  const roundTrees = collectProps2(spec, "tree");
+  if (roundTrees.length) {
+    const trunkGeometry = new THREE9.CylinderGeometry(0.07, 0.11, 0.66, 6);
+    trunkGeometry.translate(0, 0.33, 0);
+    const canopyGeometry = new THREE9.IcosahedronGeometry(0.62, 1);
+    canopyGeometry.scale(1, 1.08, 1);
+    canopyGeometry.translate(0, 1.18, 0);
+    const trunkMaterial = new THREE9.MeshLambertMaterial({
+      color: colorOf(palette_default.rock.dark).clone(),
+      flatShading: true
+    });
+    const canopyMaterial = new THREE9.MeshLambertMaterial({ flatShading: true });
+    const trunkMesh = new THREE9.InstancedMesh(
+      trunkGeometry,
+      trunkMaterial,
+      roundTrees.length
+    );
+    const canopyMesh = new THREE9.InstancedMesh(
+      canopyGeometry,
+      canopyMaterial,
+      roundTrees.length
+    );
+    trunkMesh.name = "tree-trunks";
+    canopyMesh.name = "tree-canopies";
+    trunkMesh.castShadow = true;
+    trunkMesh.receiveShadow = true;
+    canopyMesh.castShadow = true;
+    canopyMesh.receiveShadow = true;
+    trunkMesh.frustumCulled = false;
+    canopyMesh.frustumCulled = false;
+    const dummy = new THREE9.Object3D();
+    roundTrees.forEach((prop, index) => {
+      const scale = 0.9 + prop.variant % 3 * 0.14;
+      dummy.position.set(prop.x, 0, prop.z);
+      dummy.rotation.set(0, prop.rotation * Math.PI / 180, 0);
+      dummy.scale.set(scale, scale, scale);
+      dummy.updateMatrix();
+      trunkMesh.setMatrixAt(index, dummy.matrix);
+      canopyMesh.setMatrixAt(index, dummy.matrix);
+      canopyMesh.setColorAt(
+        index,
+        colorOf(palette_default.trees[prop.variant % 2]).clone()
+      );
+    });
+    trunkMesh.instanceMatrix.needsUpdate = true;
+    canopyMesh.instanceMatrix.needsUpdate = true;
+    canopyMesh.instanceColor.needsUpdate = true;
+    addMesh(trunkMesh);
+    addMesh(canopyMesh);
+  }
+  const conifers = collectProps2(spec, "conifer");
+  if (conifers.length) {
+    const trunkGeometry = new THREE9.CylinderGeometry(0.06, 0.09, 0.5, 6);
+    trunkGeometry.translate(0, 0.25, 0);
+    const lower = new THREE9.ConeGeometry(0.5, 0.92, 6);
+    lower.translate(0, 0.84, 0);
+    const upper = new THREE9.ConeGeometry(0.36, 0.68, 6);
+    upper.translate(0, 1.24, 0);
+    const canopyGeometry = mergeParts([lower, upper]);
+    const trunkMaterial = new THREE9.MeshLambertMaterial({
+      color: colorOf(palette_default.rock.dark).clone(),
+      flatShading: true
+    });
+    const canopyMaterial = new THREE9.MeshLambertMaterial({ flatShading: true });
+    const trunkMesh = new THREE9.InstancedMesh(
+      trunkGeometry,
+      trunkMaterial,
+      conifers.length
+    );
+    const canopyMesh = new THREE9.InstancedMesh(
+      canopyGeometry,
+      canopyMaterial,
+      conifers.length
+    );
+    trunkMesh.name = "conifer-trunks";
+    canopyMesh.name = "conifer-canopies";
+    trunkMesh.castShadow = true;
+    trunkMesh.receiveShadow = true;
+    canopyMesh.castShadow = true;
+    canopyMesh.receiveShadow = true;
+    trunkMesh.frustumCulled = false;
+    canopyMesh.frustumCulled = false;
+    const dummy = new THREE9.Object3D();
+    conifers.forEach((prop, index) => {
+      const scale = 0.9 + prop.variant % 3 * 0.14;
+      dummy.position.set(prop.x, 0, prop.z);
+      dummy.rotation.set(0, prop.rotation * Math.PI / 180, 0);
+      dummy.scale.set(scale, scale, scale);
+      dummy.updateMatrix();
+      trunkMesh.setMatrixAt(index, dummy.matrix);
+      canopyMesh.setMatrixAt(index, dummy.matrix);
+      canopyMesh.setColorAt(index, colorOf(palette_default.trees[2]).clone());
+    });
+    trunkMesh.instanceMatrix.needsUpdate = true;
+    canopyMesh.instanceMatrix.needsUpdate = true;
+    canopyMesh.instanceColor.needsUpdate = true;
+    addMesh(trunkMesh);
+    addMesh(canopyMesh);
+  }
+  const lamps = collectProps2(spec, "lamp");
+  if (lamps.length) {
+    const postBuilder = new FlatMeshBuilder();
+    const bulbPositions = [];
+    for (const prop of lamps) {
+      const frame = makeFrame4(prop);
+      const height = 2 + prop.variant % 3 * 0.2;
+      const postColor = prop.variant % 2 === 0 ? palette_default.roofs[4] : palette_default.modern.steel;
+      addLocalBox4(
+        postBuilder,
+        prop,
+        frame,
+        0.28,
+        0.08,
+        0.28,
+        0,
+        0.04,
+        0,
+        palette_default.rock.dark
+      );
+      addLocalBox4(
+        postBuilder,
+        prop,
+        frame,
+        0.09,
+        height,
+        0.09,
+        0,
+        height / 2,
+        0,
+        postColor
+      );
+      addLocalBox4(
+        postBuilder,
+        prop,
+        frame,
+        0.06,
+        0.06,
+        0.34,
+        0,
+        height - 0.05,
+        0.15,
+        postColor
+      );
+      addLocalBox4(
+        postBuilder,
+        prop,
+        frame,
+        0.2,
+        0.1,
+        0.2,
+        0,
+        height - 0.08,
+        0.3,
+        postColor
+      );
+      const bulb = toWorld4(prop, frame, 0, height - 0.16, 0.3);
+      bulbPositions.push(bulb);
+    }
+    const postGeometry = postBuilder.build();
+    const postMaterial = flatMaterial();
+    const postMesh = new THREE9.Mesh(postGeometry, postMaterial);
+    postMesh.name = "lamp-posts";
+    postMesh.castShadow = true;
+    postMesh.receiveShadow = true;
+    addMesh(postMesh);
+    const bulbGeometry = new THREE9.IcosahedronGeometry(0.105, 0);
+    lampMaterial = new THREE9.MeshLambertMaterial({
+      color: colorOf(palette_default.snow).clone(),
+      emissive: colorOf(palette_default.glow).clone(),
+      emissiveIntensity: 0,
+      flatShading: true
+    });
+    const bulbMesh = new THREE9.InstancedMesh(
+      bulbGeometry,
+      lampMaterial,
+      bulbPositions.length
+    );
+    bulbMesh.name = "lamp-bulbs";
+    bulbMesh.castShadow = false;
+    bulbMesh.receiveShadow = false;
+    bulbMesh.frustumCulled = false;
+    const dummy = new THREE9.Object3D();
+    bulbPositions.forEach(([x, y, z], index) => {
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      bulbMesh.setMatrixAt(index, dummy.matrix);
+    });
+    bulbMesh.instanceMatrix.needsUpdate = true;
+    addMesh(bulbMesh);
+  }
+  const cars = collectProps2(spec, "car");
+  if (cars.length) {
+    const bodyParts = [
+      new THREE9.BoxGeometry(0.78, 0.16, 0.4).translate(0, 0.23, 0),
+      new THREE9.BoxGeometry(0.38, 0.16, 0.34).translate(-0.04, 0.39, 0)
+    ];
+    const trimParts = [];
+    const wheelTemplate = new THREE9.CylinderGeometry(0.085, 0.085, 0.09, 8);
+    wheelTemplate.rotateX(Math.PI / 2);
+    for (const x of [-0.24, 0.24]) {
+      for (const z of [-0.21, 0.21]) {
+        trimParts.push(wheelTemplate.clone().translate(x, 0.1, z));
+      }
+    }
+    wheelTemplate.dispose();
+    trimParts.push(
+      new THREE9.BoxGeometry(0.26, 0.1, 0.02).translate(-0.04, 0.4, 0.171),
+      new THREE9.BoxGeometry(0.26, 0.1, 0.02).translate(-0.04, 0.4, -0.171),
+      new THREE9.BoxGeometry(0.02, 0.1, 0.28).translate(0.15, 0.4, 0),
+      new THREE9.BoxGeometry(0.02, 0.1, 0.28).translate(-0.225, 0.4, 0)
+    );
+    const bodyGeometry = mergeParts(bodyParts);
+    const trimGeometry = mergeParts(trimParts);
+    const bodyMaterial = new THREE9.MeshLambertMaterial({ flatShading: true });
+    const trimMaterial = new THREE9.MeshLambertMaterial({
+      color: colorOf(palette_default.roofs[4]).clone(),
+      flatShading: true
+    });
+    const bodyMesh = new THREE9.InstancedMesh(
+      bodyGeometry,
+      bodyMaterial,
+      cars.length
+    );
+    const trimMesh = new THREE9.InstancedMesh(
+      trimGeometry,
+      trimMaterial,
+      cars.length
+    );
+    bodyMesh.name = "parked-car-bodies";
+    trimMesh.name = "parked-car-trims";
+    bodyMesh.castShadow = true;
+    bodyMesh.receiveShadow = true;
+    trimMesh.castShadow = true;
+    trimMesh.receiveShadow = true;
+    bodyMesh.frustumCulled = false;
+    trimMesh.frustumCulled = false;
+    const dummy = new THREE9.Object3D();
+    cars.forEach((prop, index) => {
+      dummy.position.set(prop.x, 0, prop.z);
+      dummy.rotation.set(0, prop.rotation * Math.PI / 180, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      bodyMesh.setMatrixAt(index, dummy.matrix);
+      trimMesh.setMatrixAt(index, dummy.matrix);
+      bodyMesh.setColorAt(
+        index,
+        colorOf(palette_default.cars[prop.variant % palette_default.cars.length]).clone()
+      );
+    });
+    bodyMesh.instanceMatrix.needsUpdate = true;
+    trimMesh.instanceMatrix.needsUpdate = true;
+    bodyMesh.instanceColor.needsUpdate = true;
+    addMesh(bodyMesh);
+    addMesh(trimMesh);
+  }
+  const hedges = deriveHedges(spec);
+  if (hedges.length) {
+    const hedgeBuilder = new FlatMeshBuilder();
+    hedges.forEach((hedge, index) => {
+      const mainColor = index % 2 === 0 ? palette_default.trees[1] : palette_default.trees[0];
+      hedgeBuilder.addBox(
+        1,
+        0.44,
+        0.4,
+        hedge.x,
+        0.22,
+        hedge.z,
+        mainColor,
+        hedge.rotation
+      );
+      hedgeBuilder.addBox(
+        0.78,
+        0.18,
+        0.3,
+        hedge.x,
+        0.53,
+        hedge.z,
+        palette_default.trees[0],
+        hedge.rotation
+      );
+    });
+    const hedgeGeometry = hedgeBuilder.build();
+    const hedgeMesh = new THREE9.Mesh(hedgeGeometry, flatMaterial());
+    hedgeMesh.name = "park-hedges";
+    hedgeMesh.castShadow = true;
+    hedgeMesh.receiveShadow = true;
+    addMesh(hedgeMesh);
+  }
+  const stats = {
+    trees: roundTrees.length,
+    conifers: conifers.length,
+    lamps: lamps.length,
+    cars: cars.length,
+    hedges: hedges.length,
+    geometries: meshes.length
+  };
+  let disposed = false;
+  return {
+    group,
+    lampMaterial,
+    stats,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const geometry of geometries) geometry?.dispose();
+      for (const material of materials) material?.dispose();
+      for (const mesh of meshes) group.remove(mesh);
+      geometries.clear();
+      materials.clear();
+      meshes.length = 0;
+    }
+  };
+}
+
+// src/build/sky.js
+import * as THREE10 from "three";
 function buildSkyDome() {
-  const geometry = new THREE9.SphereGeometry(240, 32, 16);
-  const material = new THREE9.ShaderMaterial({
-    side: THREE9.BackSide,
+  const geometry = new THREE10.SphereGeometry(240, 32, 16);
+  const material = new THREE10.ShaderMaterial({
+    side: THREE10.BackSide,
     depthWrite: false,
     uniforms: {
       uTop: { value: colorOf(palette_default.sky.golden.top).clone() },
@@ -4431,15 +4898,15 @@ function buildSkyDome() {
       }
     `
   });
-  const mesh = new THREE9.Mesh(geometry, material);
+  const mesh = new THREE10.Mesh(geometry, material);
   mesh.name = "sky";
   mesh.frustumCulled = false;
   mesh.renderOrder = -1;
   return mesh;
 }
-function build7(spec, ctx = {}) {
+function build8(spec, ctx = {}) {
   const mesh = buildSkyDome();
-  const group = new THREE9.Group();
+  const group = new THREE10.Group();
   group.name = "sky-kit";
   group.add(mesh);
   let disposed = false;
@@ -4457,7 +4924,7 @@ function build7(spec, ctx = {}) {
 }
 
 // src/build/clouds.js
-import * as THREE10 from "three";
+import * as THREE11 from "three";
 var CLOUD_BLOBS = 40;
 var CLUSTER_COUNT = 10;
 function cloudMatrices(seed) {
@@ -4475,7 +4942,7 @@ function cloudMatrices(seed) {
       scale: below ? rng.range(1.8, 3) : rng.range(2.2, 3.8)
     });
   }
-  const dummy = new THREE10.Object3D();
+  const dummy = new THREE11.Object3D();
   const matrices = [];
   for (let i = 0; i < CLOUD_BLOBS; i += 1) {
     const cluster = clusters[i % CLUSTER_COUNT];
@@ -4501,12 +4968,12 @@ function cloudMatrices(seed) {
   return matrices;
 }
 function buildClouds(spec) {
-  const geometry = new THREE10.IcosahedronGeometry(1, 0);
-  const material = new THREE10.MeshLambertMaterial({
+  const geometry = new THREE11.IcosahedronGeometry(1, 0);
+  const material = new THREE11.MeshLambertMaterial({
     color: palette_default.snow,
     flatShading: true
   });
-  const mesh = new THREE10.InstancedMesh(geometry, material, CLOUD_BLOBS);
+  const mesh = new THREE11.InstancedMesh(geometry, material, CLOUD_BLOBS);
   const matrices = cloudMatrices(spec.seed ?? 0);
   for (let i = 0; i < matrices.length; i += 1) {
     mesh.setMatrixAt(i, matrices[i]);
@@ -4519,9 +4986,9 @@ function buildClouds(spec) {
   mesh.userData.blobCount = CLOUD_BLOBS;
   return mesh;
 }
-function build8(spec, ctx = {}) {
+function build9(spec, ctx = {}) {
   const mesh = buildClouds(spec);
-  const group = new THREE10.Group();
+  const group = new THREE11.Group();
   group.name = "clouds-kit";
   group.add(mesh);
   let disposed = false;
@@ -4540,7 +5007,7 @@ function build8(spec, ctx = {}) {
 
 // src/build/index.js
 function buildCity(spec, ctx = {}) {
-  const root = new THREE11.Group();
+  const root = new THREE12.Group();
   const state = {
     time: 0,
     weather: "clear",
@@ -4577,8 +5044,9 @@ function buildCity(spec, ctx = {}) {
       housing: build4(nextSpec, context),
       modern: build5(nextSpec, context),
       landmarks: build6(nextSpec, context),
-      sky: build7(nextSpec, context),
-      clouds: build8(nextSpec, context)
+      props: build7(nextSpec, context),
+      sky: build8(nextSpec, context),
+      clouds: build9(nextSpec, context)
     };
     root.name = `tinycity-${nextSpec.seed}`;
     root.add(
@@ -4588,13 +5056,14 @@ function buildCity(spec, ctx = {}) {
       kits.housing.group,
       kits.modern.group,
       kits.landmarks.group,
+      kits.props.group,
       kits.sky.group,
       kits.clouds.group
     );
     const windowGeometry = windowBuilder.build();
     if (windowBuilder.quads > 0) {
       const windowMaterial = createWindowMaterial();
-      const windowMesh = new THREE11.Mesh(windowGeometry, windowMaterial);
+      const windowMesh = new THREE12.Mesh(windowGeometry, windowMaterial);
       windowMesh.name = "city-windows";
       windowMesh.castShadow = false;
       windowMesh.receiveShadow = false;
@@ -4660,21 +5129,21 @@ function buildCity(spec, ctx = {}) {
 }
 
 // src/env/post.js
-import * as THREE12 from "three";
+import * as THREE13 from "three";
 function createTiltShiftPipeline(renderer2) {
-  const target = new THREE12.WebGLRenderTarget(1, 1, {
-    type: THREE12.HalfFloatType,
-    minFilter: THREE12.LinearFilter,
-    magFilter: THREE12.LinearFilter,
+  const target = new THREE13.WebGLRenderTarget(1, 1, {
+    type: THREE13.HalfFloatType,
+    minFilter: THREE13.LinearFilter,
+    magFilter: THREE13.LinearFilter,
     depthBuffer: true,
     stencilBuffer: false
   });
-  const postScene = new THREE12.Scene();
-  const postCamera = new THREE12.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const material = new THREE12.ShaderMaterial({
+  const postScene = new THREE13.Scene();
+  const postCamera = new THREE13.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const material = new THREE13.ShaderMaterial({
     uniforms: {
       tDiffuse: { value: target.texture },
-      uResolution: { value: new THREE12.Vector2(1, 1) },
+      uResolution: { value: new THREE13.Vector2(1, 1) },
       uFocus: { value: 0.5 },
       uBand: { value: 0.18 },
       uStrength: { value: 0.01 }
@@ -4721,7 +5190,7 @@ function createTiltShiftPipeline(renderer2) {
       }
     `
   });
-  const quad = new THREE12.Mesh(new THREE12.PlaneGeometry(2, 2), material);
+  const quad = new THREE13.Mesh(new THREE13.PlaneGeometry(2, 2), material);
   quad.frustumCulled = false;
   postScene.add(quad);
   return {
@@ -4749,27 +5218,27 @@ function createTiltShiftPipeline(renderer2) {
 
 // src/main.js
 var app = document.getElementById("app");
-var renderer = new THREE13.WebGLRenderer({
+var renderer = new THREE14.WebGLRenderer({
   antialias: true,
   powerPreference: "high-performance"
 });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.outputColorSpace = THREE13.SRGBColorSpace;
-renderer.toneMapping = THREE13.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE14.SRGBColorSpace;
+renderer.toneMapping = THREE14.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE13.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE14.PCFSoftShadowMap;
 renderer.info.autoReset = false;
 renderer.domElement.setAttribute("aria-label", "TINYCITY miniature city");
 app.replaceChildren(renderer.domElement);
-var scene = new THREE13.Scene();
-scene.background = new THREE13.Color(palette_default.sky.day.top);
-var camera = new THREE13.PerspectiveCamera(35, 1, 0.1, 600);
+var scene = new THREE14.Scene();
+scene.background = new THREE14.Color(palette_default.sky.day.top);
+var camera = new THREE14.PerspectiveCamera(35, 1, 0.1, 600);
 camera.position.set(43, 40, 53);
 camera.lookAt(0, 0, 0);
-var hemi = new THREE13.HemisphereLight(palette_default.sky.day.top, palette_default.sand, 1.2);
+var hemi = new THREE14.HemisphereLight(palette_default.sky.day.top, palette_default.sand, 1.2);
 scene.add(hemi);
-var sun = new THREE13.DirectionalLight(palette_default.glow, 3.1);
+var sun = new THREE14.DirectionalLight(palette_default.glow, 3.1);
 sun.position.set(-44, 46, 30);
 sun.target.position.set(0, 0, 0);
 sun.castShadow = true;
@@ -4785,7 +5254,7 @@ sun.shadow.normalBias = 0.04;
 scene.add(sun);
 scene.add(sun.target);
 var post = createTiltShiftPipeline(renderer);
-var drawingSize = new THREE13.Vector2();
+var drawingSize = new THREE14.Vector2();
 var scenario = {
   seed: 42,
   timeOfDay: 17,
@@ -4814,7 +5283,12 @@ var metrics = {
   benches: 0,
   bollards: 0,
   crates: 0,
-  boats: 0
+  boats: 0,
+  trees: 0,
+  conifers: 0,
+  lamps: 0,
+  cars: 0,
+  hedges: 0
 };
 window.__TINYCITY_METRICS__ = metrics;
 var city = null;
@@ -4856,6 +5330,12 @@ function rebuild(seed) {
   metrics.bollards = landmarkStats?.bollards ?? 0;
   metrics.crates = landmarkStats?.crates ?? 0;
   metrics.boats = landmarkStats?.boats ?? 0;
+  const propStats = city.kits.props?.stats;
+  metrics.trees = propStats?.trees ?? 0;
+  metrics.conifers = propStats?.conifers ?? 0;
+  metrics.lamps = propStats?.lamps ?? 0;
+  metrics.cars = propStats?.cars ?? 0;
+  metrics.hedges = propStats?.hedges ?? 0;
 }
 function render() {
   renderer.info.reset();

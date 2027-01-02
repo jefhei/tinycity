@@ -7,6 +7,7 @@ import { build as buildRoads } from './roads.js';
 import { build as buildHousing } from './housing.js';
 import { build as buildModern } from './modern.js';
 import { build as buildLandmarks } from './landmarks.js';
+import { build as buildProps } from './props.js';
 import { build as buildSky } from './sky.js';
 import { build as buildClouds } from './clouds.js';
 import { WindowBuilder, createWindowMaterial } from './windows.js';
@@ -51,6 +52,7 @@ export function buildCity(spec, ctx = {}) {
       housing: buildHousing(nextSpec, context),
       modern: buildModern(nextSpec, context),
       landmarks: buildLandmarks(nextSpec, context),
+      props: buildProps(nextSpec, context),
       sky: buildSky(nextSpec, context),
       clouds: buildClouds(nextSpec, context),
     };
@@ -62,6 +64,7 @@ export function buildCity(spec, ctx = {}) {
       kits.housing.group,
       kits.modern.group,
       kits.landmarks.group,
+      kits.props.group,
       kits.sky.group,
       kits.clouds.group,
     );

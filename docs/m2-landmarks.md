@@ -17,7 +17,8 @@
   - **park fountain** — octagonal basin and water, pedestal, upper bowl, jet and
     foam;
   - **benches** — slatted seat/back and dark legs, with variant seat colours;
-  - **quay furniture** — octagonal bollards and banded crates;
+  - **quay furniture** — octagonal bollards, banded crates and wood-hooped
+    barrels (alternating crate props);
   - **lighthouse** — tapered red/white-striped octagonal tower, lantern room,
     gallery, cone roof and finial (Bay seeds only);
   - **boats** — low-poly convex hulls, decks, masts, optional sails and

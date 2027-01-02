@@ -956,8 +956,41 @@ function addBollard(builder, prop) {
   );
 }
 
-function addCrate(builder, prop) {
+function addCrate(builder, prop, index) {
   const frame = makeFrame(prop);
+  if (index % 2 === 1) {
+    const wood = [palette.sand, palette.rock.light, palette.kerb][
+      prop.variant % 3
+    ];
+    addLocalCylinder(builder, prop, frame, 0.17, 0.2, 0.5, 0, 0.25, 0, wood);
+    for (const y of [0.15, 0.37]) {
+      addLocalCylinder(
+        builder,
+        prop,
+        frame,
+        0.205,
+        0.205,
+        0.05,
+        0,
+        y,
+        0,
+        palette.roofs[4],
+      );
+    }
+    addLocalCylinder(
+      builder,
+      prop,
+      frame,
+      0.16,
+      0.16,
+      0.03,
+      0,
+      0.52,
+      0,
+      palette.rock.dark,
+    );
+    return;
+  }
   const size = 0.46 + 0.04 * (prop.variant % 2);
   const wood = [palette.sand, palette.rock.light, palette.kerb][
     prop.variant % 3
@@ -1113,7 +1146,7 @@ export function build(spec, ctx = {}) {
   for (const prop of stalls) addStall(landmarkBuilder, prop);
   for (const prop of benches) addBench(landmarkBuilder, prop);
   for (const prop of bollards) addBollard(landmarkBuilder, prop);
-  for (const prop of crates) addCrate(landmarkBuilder, prop);
+  crates.forEach((prop, index) => addCrate(landmarkBuilder, prop, index));
   for (const prop of boatProps) addBoat(boatBuilder, prop, waterY);
 
   const landmarkGeometry = landmarkBuilder.build();

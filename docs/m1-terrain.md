@@ -18,7 +18,7 @@
   `setTime`, `setWeather`, `setQuality`, `rebuild` and `dispose`.
 - `src/main.js` renders the full `generateCity(seed)` terrain/backdrop; roads
   and old-town houses arrived with M2-T1/M2-T2, modern blocks with M2-T3,
-  landmarks with M2-T4, and props follow in a later M2 task.
+  landmarks with M2-T4 and props with M2-T5; the M2-T6 look pass remains.
 
 ## Canonical terrain shots
 

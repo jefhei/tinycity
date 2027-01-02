@@ -79,6 +79,11 @@ const metrics = {
   bollards: 0,
   crates: 0,
   boats: 0,
+  trees: 0,
+  conifers: 0,
+  lamps: 0,
+  cars: 0,
+  hedges: 0,
 };
 window.__TINYCITY_METRICS__ = metrics;
 
@@ -126,6 +131,12 @@ function rebuild(seed) {
   metrics.bollards = landmarkStats?.bollards ?? 0;
   metrics.crates = landmarkStats?.crates ?? 0;
   metrics.boats = landmarkStats?.boats ?? 0;
+  const propStats = city.kits.props?.stats;
+  metrics.trees = propStats?.trees ?? 0;
+  metrics.conifers = propStats?.conifers ?? 0;
+  metrics.lamps = propStats?.lamps ?? 0;
+  metrics.cars = propStats?.cars ?? 0;
+  metrics.hedges = propStats?.hedges ?? 0;
 }
 
 function render() {
